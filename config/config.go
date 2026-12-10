@@ -161,6 +161,11 @@ func populate(v reflect.Value, lookup func(string) (string, bool), errs *[]error
 		}
 
 		raw, found := lookup(key)
+		if found && raw == "" && field.Tag.Get("required") == "true" {
+			// `VAR=` and an unset ${VAR} in a compose file both arrive as ""
+			*errs = append(*errs, fmt.Errorf("%s is required, but it is set to an empty value", key))
+			continue
+		}
 		if !found {
 			if def, ok := field.Tag.Lookup("default"); ok {
 				raw = def
@@ -197,13 +202,14 @@ func setValue(v reflect.Value, raw string) error {
 			v.SetInt(int64(d))
 			return nil
 		}
-		n, err := strconv.ParseInt(raw, 10, 64)
+		// the field's own width, so 300 into an int8 is an error, not 44
+		n, err := strconv.ParseInt(raw, 10, v.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("parsing int %q: %w", raw, err)
 		}
 		v.SetInt(n)
 	case reflect.Float32, reflect.Float64:
-		f, err := strconv.ParseFloat(raw, 64)
+		f, err := strconv.ParseFloat(raw, v.Type().Bits())
 		if err != nil {
 			return fmt.Errorf("parsing float %q: %w", raw, err)
 		}
@@ -228,9 +234,9 @@ func setValue(v reflect.Value, raw string) error {
 	return nil
 }
 
-// parseEnvFile reads a dotenv-style file: KEY=VALUE lines, # comments,
-// optional `export ` prefixes and surrounding quotes. A missing file is not
-// an error.
+// parseEnvFile reads a dotenv-style file: KEY=VALUE lines, # comments (whole
+// lines, or after a value), optional `export ` prefixes and surrounding
+// quotes. A missing file is not an error.
 func parseEnvFile(path string) (map[string]string, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -251,13 +257,33 @@ func parseEnvFile(path string) (map[string]string, error) {
 		if !ok {
 			return nil, fmt.Errorf("%s:%d: not a KEY=VALUE line", path, n+1)
 		}
-		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if len(value) >= 2 {
-			if (value[0] == '"' && value[len(value)-1] == '"') || (value[0] == '\'' && value[len(value)-1] == '\'') {
-				value = value[1 : len(value)-1]
-			}
-		}
-		vars[key] = value
+		vars[strings.TrimSpace(key)] = envValue(value)
 	}
 	return vars, nil
+}
+
+// envValue strips the quotes and the trailing comment from the value part of
+// a KEY=VALUE line. In an unquoted value a comment starts at a # that follows
+// whitespace; a value that needs " #" itself goes in quotes.
+func envValue(raw string) string {
+	value := strings.TrimSpace(raw)
+	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') {
+		quote := value[0]
+		if end := strings.IndexByte(value[1:], quote); end >= 0 {
+			rest := strings.TrimSpace(value[end+2:])
+			if rest == "" || strings.HasPrefix(rest, "#") {
+				return value[1 : end+1]
+			}
+		}
+		if value[len(value)-1] == quote {
+			return value[1 : len(value)-1]
+		}
+		return value
+	}
+	for i := 1; i < len(value); i++ {
+		if value[i] == '#' && (value[i-1] == ' ' || value[i-1] == '\t') {
+			return strings.TrimSpace(value[:i])
+		}
+	}
+	return value
 }

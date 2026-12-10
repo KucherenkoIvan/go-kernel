@@ -26,7 +26,7 @@ Supported types: `string` (and named string types), `bool`, all int sizes, `floa
 |---|---|
 | `env:"NAME"` | the environment variable (and `.env` key) the field reads |
 | `default:"..."` | value when the variable is unset |
-| `required:"true"` | unset is an error; every missing one is reported at once |
+| `required:"true"` | unset or set to an empty value is an error; every missing one is reported at once |
 | `flag:"name"` | `BindFlags` registers `-name` for the field |
 | `help:"..."` | the flag's description; the env var is appended: `listen address (env HTTP_ADDR)` |
 | `secret:"true"` | the flag's usage shows no `(default ...)`, so `-h` never prints the loaded value |
@@ -39,7 +39,8 @@ cfg := config.MustLoad[AppConfig]() // panic on error — this is main()'s first
 
 - **All** missing required variables are reported at once — one failed start, not one per restart.
 - Precedence: **flags > OS environment > `.env.local` > `.env` > `default:`** (flags only when bound, see below). Files never override real env, so production is file-proof. Convention: `.env` holds shared dev defaults (committed), `.env.local` personal overrides (gitignored).
-- File format: `KEY=VALUE`, `#` comments, optional `export ` prefix and surrounding quotes.
+- File format: `KEY=VALUE`, `#` comments, optional `export ` prefix and surrounding quotes. A comment may follow a value: in an unquoted value it starts at a `#` after whitespace, so a value that contains ` #` goes in quotes.
+- Numbers are checked against the field's width: `300` into an `int8` is an error.
 
 ### Options: choosing the env files
 
