@@ -86,7 +86,7 @@ var (
 func KafkaBrokers(tb testing.TB) []string {
 	return provision(tb, "TEST_KAFKA_BROKERS", &kafkaOnce, &kafkaBrokers, &kafkaErr,
 		func(ctx context.Context) ([]string, error) {
-			container, err := tcredpanda.Run(ctx, "redpandadata/redpanda:latest",
+			container, err := tcredpanda.Run(ctx, "redpandadata/redpanda:v26.3.2",
 				tcredpanda.WithAutoCreateTopics(),
 			)
 			if err != nil {

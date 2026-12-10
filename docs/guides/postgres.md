@@ -148,7 +148,7 @@ sub, _ := fs.Sub(migrationsFS, "migrations")
 if err := db.Migrate(ctx, sub); err != nil { ... }
 ```
 
-`Migrate` applies `*.sql` files in lexicographic order, once each (`schema_migrations` bookkeeping), one transaction per file, serialized across replicas with an advisory lock. Up-only by design; [goose](https://github.com/pressly/goose) remains an option if a project outgrows it. Rules that hold regardless of runner:
+`Migrate` applies `*.sql` files in lexicographic order, once each (`schema_migrations` bookkeeping), one transaction per file, serialized across replicas with an advisory lock. Up-only by design; [goose](https://github.com/pressly/goose) remains an option if a project outgrows it. Three limits of the built-in runner: a statement that cannot run in a transaction (`CREATE INDEX CONCURRENTLY`) cannot be a migration; two services on one database share `schema_migrations`, so files with the same name skip each other, and each service needs its own database or schema; and the advisory lock is held on a session, which does not work behind pgbouncer in transaction mode. Rules that hold regardless of runner:
 
 - Migrations are the schema source of truth — no schema mutation from application code.
 - A migration that adds a column adds its indexes in the same file.
