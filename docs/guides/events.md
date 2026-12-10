@@ -71,7 +71,8 @@ The handler adapter type-switches/asserts to the concrete event type — the Go 
 - **At-most-once, in-memory.** Events die with the process; there is no retry queue. Correct for same-service reactions (projections can be rebuilt, policies re-triggered); anything that must survive a crash belongs to the outbox.
 - **Handler errors are logged, not retried.** A handler that needs retries owns them.
 - **A panicking or failing handler never affects other handlers** or the publisher itself.
-- **Full buffer → inline dispatch** (never blocking the publisher): under extreme backlog, delivery degrades to synchronous rather than deadlocking shutdown.
+- **Full buffer → inline dispatch** (never blocking the publisher): under extreme backlog, delivery degrades to synchronous rather than deadlocking shutdown. Inline handlers run on the publishing goroutine, ahead of the events still queued and at the same time as the dispatch loop, so a handler must not assume event order or single-threaded calls.
+- **Handlers see the publisher's request id.** A queued event carries the request id of the request that published it, and the handler's context has it, so one id follows the request into its policies and projectors.
 
 ## Anti-patterns
 

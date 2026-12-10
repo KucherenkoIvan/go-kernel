@@ -12,6 +12,7 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/ddd"
 	"github.com/KucherenkoIvan/go-kernel/ddd/dddtest"
 	"github.com/KucherenkoIvan/go-kernel/events"
+	"github.com/KucherenkoIvan/go-kernel/requestid"
 )
 
 type recorder struct {
@@ -160,5 +161,31 @@ func TestClose_DrainsPending(t *testing.T) {
 	defer rec.mu.Unlock()
 	if len(rec.seen) != 2 {
 		t.Fatalf("Close did not drain: %v", rec.seen)
+	}
+}
+
+func TestHandler_SeesThePublishersRequestID(t *testing.T) {
+	pub := events.NewChannelPublisher(events.WithLogger(discardLogger()))
+	got := make(chan string, 1)
+	pub.Subscribe(events.Handler{
+		Name: "request-id",
+		Handle: func(ctx context.Context, _ ddd.DomainEvent) error {
+			got <- requestid.From(ctx)
+			return nil
+		},
+	})
+	runPublisher(t, pub)
+
+	ctx := requestid.With(context.Background(), "req-42")
+	if err := pub.Publish(ctx, ddd.NoTransaction, ddd.NewEvent("OrderPlaced", struct{}{})); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case id := <-got:
+		if id != "req-42" {
+			t.Fatalf("handler saw request id %q, want req-42", id)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler never ran")
 	}
 }
