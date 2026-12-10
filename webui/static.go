@@ -8,7 +8,9 @@ import (
 )
 
 // Static serves embedded assets (vendored htmx, css, images) under
-// relativePath with cache headers:
+// relativePath with cache headers. Only files are served: a directory path
+// answers 404 instead of a listing of the embedded tree, and an index.html
+// is not served for its directory.
 //
 //	//go:embed static
 //	var staticFS embed.FS
@@ -20,5 +22,21 @@ func Static(r gin.IRouter, relativePath string, fsys fs.FS) {
 		c.Header("Cache-Control", "public, max-age=3600")
 		c.Next()
 	})
-	group.StaticFS("/", http.FS(fsys))
+	group.StaticFS("/", filesOnly{http.FS(fsys)})
+}
+
+// filesOnly hides directories, which http.FileServer would otherwise render
+// as a listing.
+type filesOnly struct{ http.FileSystem }
+
+func (f filesOnly) Open(name string) (http.File, error) {
+	file, err := f.FileSystem.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := file.Stat(); err != nil || info.IsDir() {
+		_ = file.Close()
+		return nil, fs.ErrNotExist
+	}
+	return file, nil
 }

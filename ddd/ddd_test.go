@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -44,6 +45,51 @@ func TestNewEntityID_Unique(t *testing.T) {
 			t.Fatalf("duplicate id: %q", id)
 		}
 		seen[id] = struct{}{}
+	}
+}
+
+func TestNewEntityID_IncreasesWithinAProcess(t *testing.T) {
+	prev := ddd.NewEntityID()
+	for i := 0; i < 200000; i++ {
+		id := ddd.NewEntityID()
+		if id <= prev {
+			t.Fatalf("id %d: %s does not follow %s", i, id, prev)
+		}
+		if !uuidRe.MatchString(id) {
+			t.Fatalf("not a UUIDv7: %q", id)
+		}
+		prev = id
+	}
+}
+
+func TestNewEntityID_ConcurrentCallersEachSeeIncreasingIDs(t *testing.T) {
+	const callers, perCaller = 8, 20000
+	all := make([][]string, callers)
+	var wg sync.WaitGroup
+	for c := range all {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids := make([]string, perCaller)
+			for i := range ids {
+				ids[i] = ddd.NewEntityID()
+			}
+			all[c] = ids
+		}()
+	}
+	wg.Wait()
+
+	seen := make(map[string]struct{}, callers*perCaller)
+	for c, ids := range all {
+		for i, id := range ids {
+			if i > 0 && id <= ids[i-1] {
+				t.Fatalf("caller %d: %s does not follow %s", c, id, ids[i-1])
+			}
+			if _, dup := seen[id]; dup {
+				t.Fatalf("duplicate id: %q", id)
+			}
+			seen[id] = struct{}{}
+		}
 	}
 }
 
@@ -118,6 +164,26 @@ func TestIsDomainError(t *testing.T) {
 	}
 	if ddd.IsDomainError(nil) {
 		t.Error("nil misdetected as domain error")
+	}
+}
+
+func TestDomainErrorCode(t *testing.T) {
+	if code, ok := ddd.DomainErrorCode(&couponExhaustedError{}); !ok || code != "coupon_exhausted" {
+		t.Errorf("bare domain error: got %q %v", code, ok)
+	}
+	wrapped := fmt.Errorf("loading coupon from 10.0.0.5: %w", &couponExhaustedError{})
+	if code, ok := ddd.DomainErrorCode(wrapped); !ok || code != "coupon_exhausted" {
+		t.Errorf("wrapped domain error: got %q %v, want the code without the wrapping text", code, ok)
+	}
+	joined := errors.Join(errors.New("audit log is down"), &couponExhaustedError{})
+	if code, ok := ddd.DomainErrorCode(joined); !ok || code != "coupon_exhausted" {
+		t.Errorf("joined domain error: got %q %v", code, ok)
+	}
+	if code, ok := ddd.DomainErrorCode(errors.New("db is down")); ok || code != "" {
+		t.Errorf("plain error: got %q %v", code, ok)
+	}
+	if _, ok := ddd.DomainErrorCode(nil); ok {
+		t.Error("nil has no code")
 	}
 }
 

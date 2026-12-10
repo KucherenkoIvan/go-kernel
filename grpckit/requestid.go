@@ -25,7 +25,7 @@ func WithRequestID(ctx context.Context, id string) context.Context {
 func ensureRequestID(ctx context.Context) context.Context {
 	if md, ok := metadata.FromIncomingContext(ctx); ok {
 		if values := md.Get(requestid.Header); len(values) > 0 && values[0] != "" {
-			return requestid.With(ctx, values[0])
+			return requestid.WithIncoming(ctx, values[0])
 		}
 	}
 	return requestid.Ensure(ctx)

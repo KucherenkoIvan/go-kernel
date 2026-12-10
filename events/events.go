@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 
 	"github.com/KucherenkoIvan/go-kernel/ddd"
+	"github.com/KucherenkoIvan/go-kernel/requestid"
 )
 
 // Producer is the generic shape of an event producer port. Feature ports
@@ -55,9 +56,24 @@ const defaultBuffer = 1024
 //	app.Adapter{Name: "events", Run: pub.Run, Close: pub.Close}
 type ChannelPublisher struct {
 	logger   *slog.Logger
-	ch       chan ddd.DomainEvent
+	ch       chan queued
 	handlers []Handler
 	closed   atomic.Bool
+}
+
+// queued is an event waiting for the dispatch loop, with the request id of
+// the request that published it: the loop runs on its own context, and the
+// handler's logs should still carry the id.
+type queued struct {
+	event     ddd.DomainEvent
+	requestID string
+}
+
+func (q queued) context(ctx context.Context) context.Context {
+	if q.requestID == "" {
+		return ctx
+	}
+	return requestid.With(ctx, q.requestID)
 }
 
 // Option customizes NewChannelPublisher.
@@ -69,15 +85,17 @@ func WithLogger(logger *slog.Logger) Option {
 }
 
 // WithBuffer sets the queue size (default 1024). When the buffer is full,
-// Publish dispatches inline instead of blocking.
+// Publish dispatches inline instead of blocking: the handlers then run on
+// the publishing goroutine, ahead of the events still queued and at the
+// same time as the dispatch loop.
 func WithBuffer(n int) Option {
-	return func(p *ChannelPublisher) { p.ch = make(chan ddd.DomainEvent, n) }
+	return func(p *ChannelPublisher) { p.ch = make(chan queued, n) }
 }
 
 func NewChannelPublisher(opts ...Option) *ChannelPublisher {
 	p := &ChannelPublisher{
 		logger: slog.Default(),
-		ch:     make(chan ddd.DomainEvent, defaultBuffer),
+		ch:     make(chan queued, defaultBuffer),
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -111,7 +129,7 @@ func (p *ChannelPublisher) enqueue(ctx context.Context, e ddd.DomainEvent) {
 		return
 	}
 	select {
-	case p.ch <- e:
+	case p.ch <- queued{event: e, requestID: requestid.From(ctx)}:
 	default:
 		// Never block the publisher: a full buffer during shutdown would
 		// deadlock against the draining order. Dispatch inline instead.
@@ -126,8 +144,8 @@ func (p *ChannelPublisher) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
-		case e := <-p.ch:
-			p.dispatch(ctx, e)
+		case q := <-p.ch:
+			p.dispatch(q.context(ctx), q.event)
 		}
 	}
 }
@@ -139,8 +157,8 @@ func (p *ChannelPublisher) Close(ctx context.Context) error {
 	p.closed.Store(true)
 	for {
 		select {
-		case e := <-p.ch:
-			p.dispatch(ctx, e)
+		case q := <-p.ch:
+			p.dispatch(q.context(ctx), q.event)
 		default:
 			return nil
 		}

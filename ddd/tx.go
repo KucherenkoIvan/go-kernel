@@ -32,7 +32,8 @@ type TxManager interface {
 }
 
 // AfterCommitter is implemented by Transaction tokens that support
-// post-commit callbacks (the postgres token and the dddtest fake do).
+// post-commit callbacks (the postgres and sqlite tokens and the dddtest
+// fake do).
 type AfterCommitter interface {
 	AfterCommit(fn func(ctx context.Context))
 }

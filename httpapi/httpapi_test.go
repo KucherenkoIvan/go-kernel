@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -37,6 +38,9 @@ func newRouter(t *testing.T) *gin.Engine {
 	})
 	r.GET("/domain-error", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
 	r.GET("/mapped-error", func(c *gin.Context) { httpapi.Fail(c, &couponNotFoundError{}) })
+	r.GET("/wrapped-error", func(c *gin.Context) {
+		httpapi.Fail(c, fmt.Errorf("select on 10.0.0.5:5432: %w", &couponNotFoundError{}))
+	})
 	r.GET("/http-error", func(c *gin.Context) {
 		httpapi.Fail(c, httpapi.BadRequest("invalid_request", errors.New("field x is required")))
 	})
@@ -99,6 +103,16 @@ func TestDomainError_WithErrorStatusMapping(t *testing.T) {
 	}
 }
 
+func TestDomainError_WrappedKeepsCodeAndMapping(t *testing.T) {
+	w, body := do(t, newRouter(t), "GET", "/wrapped-error", nil)
+	if w.Code != http.StatusNotFound || body.Error.Code != "coupon_not_found" {
+		t.Fatalf("got %d %+v", w.Code, body)
+	}
+	if strings.Contains(w.Body.String(), "10.0.0.5") {
+		t.Error("wrapping text leaked to the client")
+	}
+}
+
 func TestHTTPError_ExplicitStatus(t *testing.T) {
 	w, body := do(t, newRouter(t), "GET", "/http-error", nil)
 	if w.Code != http.StatusBadRequest || body.Error.Code != "invalid_request" {
@@ -113,6 +127,31 @@ func TestInternalError_Masked(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "10.0.0.5") {
 		t.Error("internal details leaked to the client")
+	}
+}
+
+func TestUnknownRoute_UsesTheErrorContract(t *testing.T) {
+	w, body := do(t, newRouter(t), "GET", "/no-such-route", nil)
+	if w.Code != http.StatusNotFound || body.Error.Code != "not_found" || body.Error.RequestID == "" {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestClientIP_IgnoresForwardedForByDefault(t *testing.T) {
+	r := newRouter(t)
+	r.GET("/ip", func(c *gin.Context) { c.String(http.StatusOK, c.ClientIP()) })
+	w, _ := do(t, r, "GET", "/ip", map[string]string{"X-Forwarded-For": "203.0.113.7"})
+	if strings.Contains(w.Body.String(), "203.0.113.7") {
+		t.Fatalf("ClientIP took the client's X-Forwarded-For: %q", w.Body.String())
+	}
+}
+
+func TestRequestID_MalformedIncomingIsReplaced(t *testing.T) {
+	long := strings.Repeat("a", 500)
+	w, _ := do(t, newRouter(t), "GET", "/ok", map[string]string{requestid.Header: long})
+	got := w.Header().Get(requestid.Header)
+	if got == "" || got == long {
+		t.Fatalf("response id = %q, want a generated one", got)
 	}
 }
 

@@ -123,3 +123,67 @@ func TestLoad_NamedSliceType(t *testing.T) {
 		t.Fatalf("got %+v, %v", cfg, err)
 	}
 }
+
+func TestLoad_RequiredSetButEmpty(t *testing.T) {
+	t.Setenv("TCFG_DB_URL", "")
+	_, err := config.Load[testConfig]("/nonexistent/.env")
+	if err == nil || !contains(err, "TCFG_DB_URL is required") {
+		t.Fatalf("an empty value must not satisfy required, got %v", err)
+	}
+}
+
+func TestLoad_NarrowNumbersDoNotWrap(t *testing.T) {
+	type narrow struct {
+		Small int8    `env:"TCFG_SMALL"`
+		Ratio float32 `env:"TCFG_RATIO"`
+	}
+	t.Setenv("TCFG_SMALL", "300")
+	t.Setenv("TCFG_RATIO", "1e300")
+	_, err := config.Load[narrow]("/nonexistent/.env")
+	if err == nil || !contains(err, "TCFG_SMALL") || !contains(err, "TCFG_RATIO") {
+		t.Fatalf("out-of-range values must be errors, got %v", err)
+	}
+
+	t.Setenv("TCFG_SMALL", "-128")
+	t.Setenv("TCFG_RATIO", "0.5")
+	cfg, err := config.Load[narrow]("/nonexistent/.env")
+	if err != nil || cfg.Small != -128 || cfg.Ratio != 0.5 {
+		t.Fatalf("got %+v, %v", cfg, err)
+	}
+}
+
+func TestLoad_EnvFileComments(t *testing.T) {
+	type fileConfig struct {
+		Plain  string `env:"TCFG_F_PLAIN"`
+		Quoted string `env:"TCFG_F_QUOTED"`
+		Hash   string `env:"TCFG_F_HASH"`
+		Inner  string `env:"TCFG_F_INNER"`
+		Single string `env:"TCFG_F_SINGLE"`
+	}
+	envFile := filepath.Join(t.TempDir(), ".env")
+	content := strings.Join([]string{
+		`TCFG_F_PLAIN=value # a comment`,
+		`TCFG_F_QUOTED="kept # inside quotes" # and a comment`,
+		`TCFG_F_HASH=color#fff`,
+		`TCFG_F_INNER="say "hi" twice"`,
+		`TCFG_F_SINGLE='single'`,
+	}, "\n")
+	if err := os.WriteFile(envFile, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := config.Load[fileConfig](envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fileConfig{
+		Plain:  "value",
+		Quoted: "kept # inside quotes",
+		Hash:   "color#fff",
+		Inner:  `say "hi" twice`,
+		Single: "single",
+	}
+	if *cfg != want {
+		t.Fatalf("got  %+v\nwant %+v", *cfg, want)
+	}
+}

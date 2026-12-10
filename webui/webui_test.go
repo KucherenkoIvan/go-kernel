@@ -2,6 +2,8 @@ package webui_test
 
 import (
 	"errors"
+	"fmt"
+	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
@@ -102,6 +104,9 @@ func TestErrorPages_CoexistWithJSON(t *testing.T) {
 		webui.WithErrorStatus("coupon_exhausted", http.StatusConflict),
 	))
 	web.GET("/page-domain", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
+	web.GET("/page-wrapped", func(c *gin.Context) {
+		httpapi.Fail(c, fmt.Errorf("select on 10.0.0.5: %w", &couponExhaustedError{}))
+	})
 	web.GET("/page-internal", func(c *gin.Context) { httpapi.Fail(c, errors.New("db exploded")) })
 	web.GET("/page-http", func(c *gin.Context) { httpapi.Fail(c, httpapi.NotFound("no_such_page")) })
 
@@ -115,6 +120,13 @@ func TestErrorPages_CoexistWithJSON(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "<small>") {
 		t.Fatalf("request id missing: %q", w.Body.String())
+	}
+
+	// a wrapped domain error keeps its code and mapping, and the wrapping text stays out
+	w = do(r, "GET", "/page-wrapped", nil)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "<p>coupon_exhausted</p>") ||
+		strings.Contains(w.Body.String(), "10.0.0.5") {
+		t.Fatalf("wrapped domain page: %d %q", w.Code, w.Body.String())
 	}
 
 	// internals masked in HTML too
@@ -145,6 +157,72 @@ func TestStatic(t *testing.T) {
 	w := do(r, "GET", "/static/htmx.min.js", nil)
 	if w.Code != 200 || w.Body.String() != "/*htmx*/" || w.Header().Get("Cache-Control") == "" {
 		t.Fatalf("got %d %q cache=%q", w.Code, w.Body.String(), w.Header().Get("Cache-Control"))
+	}
+}
+
+func TestStatic_NoDirectoryListing(t *testing.T) {
+	r, _ := setup(t)
+	assets := fstest.MapFS{
+		"app.css":            &fstest.MapFile{Data: []byte("a{}")},
+		"vendor/htmx.min.js": &fstest.MapFile{Data: []byte("/*htmx*/")},
+	}
+	webui.Static(r, "/static", assets)
+
+	for _, dir := range []string{"/static/", "/static/vendor/"} {
+		if w := do(r, "GET", dir, nil); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "htmx") {
+			t.Fatalf("%s: got %d %q, want 404 and no listing", dir, w.Code, w.Body.String())
+		}
+	}
+	if w := do(r, "GET", "/static/vendor/htmx.min.js", nil); w.Code != 200 {
+		t.Fatalf("nested file: got %d", w.Code)
+	}
+}
+
+func TestRender_PageWithoutLayouts(t *testing.T) {
+	renderer, err := webui.NewRenderer(fstest.MapFS{
+		"pages/hello.html": &fstest.MapFile{Data: []byte(`<h1>hello {{.}}</h1>`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httpapi.NewRouter(httpapi.WithLogger(discard()))
+	r.GET("/", func(c *gin.Context) { renderer.Render(c, http.StatusOK, "hello", "world") })
+
+	if w := do(r, "GET", "/", nil); w.Code != 200 || w.Body.String() != "<h1>hello world</h1>" {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
+// The other way to write a page without layouts: a template defined under
+// the page's own name.
+func TestRender_PageWithoutLayouts_NamedDefine(t *testing.T) {
+	renderer, err := webui.NewRenderer(fstest.MapFS{
+		"pages/hello.html": &fstest.MapFile{Data: []byte(`{{define "hello"}}<h1>hello {{.}}</h1>{{end}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httpapi.NewRouter(httpapi.WithLogger(discard()))
+	r.GET("/", func(c *gin.Context) { renderer.Render(c, http.StatusOK, "hello", "world") })
+
+	if w := do(r, "GET", "/", nil); w.Code != 200 || w.Body.String() != "<h1>hello world</h1>" {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestWithFuncs_Accumulates(t *testing.T) {
+	renderer, err := webui.NewRenderer(
+		fstest.MapFS{"pages/p.html": &fstest.MapFile{Data: []byte(`{{one}}{{two}}`)}},
+		webui.WithFuncs(template.FuncMap{"one": func() string { return "1" }}),
+		webui.WithFuncs(template.FuncMap{"two": func() string { return "2" }}),
+	)
+	if err != nil {
+		t.Fatalf("the second WithFuncs dropped the first: %v", err)
+	}
+	r := httpapi.NewRouter(httpapi.WithLogger(discard()))
+	r.GET("/", func(c *gin.Context) { renderer.Render(c, http.StatusOK, "p", nil) })
+	if w := do(r, "GET", "/", nil); w.Body.String() != "12" {
+		t.Fatalf("got %q", w.Body.String())
 	}
 }
 

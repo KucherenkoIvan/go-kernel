@@ -55,6 +55,8 @@ func (h *OrderPlacedHandler) Handle(ctx context.Context, msg *eventsexamplev1.Or
 
 The offset is committed **only after the handler returns nil**. Returning an error means "redeliver": the consumer retries the same message with exponential backoff (1s → 30s cap) and does not advance past it — so handlers MUST be idempotent, and a poison message blocks its partition (by design; a DLQ is future work). Two consequences:
 
+On shutdown the consumer stops at the message in hand. It commits the offsets of the messages it already handled and leaves the rest of the fetched batch for the next start, so a deploy does not redo finished work. One consumer handles all its topics in one loop, so a message that keeps failing holds back every topic of that consumer until it succeeds.
+
 - Do not swallow errors if you want the retry — return them.
 - A payload that cannot be *decoded* is logged and skipped: retrying cannot fix a bad payload.
 

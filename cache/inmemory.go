@@ -1,6 +1,7 @@
 package cache
 
 import (
+	"bytes"
 	"context"
 	"sync"
 	"time"
@@ -73,7 +74,10 @@ func (s *InMemory) get(key string) (memEntry, bool) {
 	}
 	if entry.expired(time.Now()) {
 		s.mu.Lock()
-		delete(s.items, key)
+		// a Set may have replaced the entry since the read lock was released
+		if current, ok := s.items[key]; ok && current.expired(time.Now()) {
+			delete(s.items, key)
+		}
 		s.mu.Unlock()
 		return memEntry{}, false
 	}
@@ -85,11 +89,11 @@ func (s *InMemory) Get(_ context.Context, key string) ([]byte, bool, error) {
 	if !ok {
 		return nil, false, nil
 	}
-	return entry.value, true, nil
+	return bytes.Clone(entry.value), true, nil
 }
 
 func (s *InMemory) Set(_ context.Context, key string, value []byte, ttl time.Duration) error {
-	entry := memEntry{value: append([]byte(nil), value...)}
+	entry := memEntry{value: bytes.Clone(value)}
 	if ttl > 0 {
 		entry.expiresAt = time.Now().Add(ttl)
 	}
@@ -124,7 +128,7 @@ func (s *InMemory) MGet(_ context.Context, keys ...string) (map[string][]byte, e
 	out := make(map[string][]byte, len(keys))
 	for _, key := range keys {
 		if entry, ok := s.get(key); ok {
-			out[key] = entry.value
+			out[key] = bytes.Clone(entry.value)
 		}
 	}
 	return out, nil

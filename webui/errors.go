@@ -71,18 +71,16 @@ func ErrorPages(r *Renderer, page string, opts ...ErrorPagesOption) gin.HandlerF
 
 		status, code := http.StatusInternalServerError, "internal_error"
 		var httpErr *httpapi.HTTPError
-		switch {
-		case errors.As(err, &httpErr):
+		if errors.As(err, &httpErr) {
 			status, code = httpErr.Status, httpErr.Code
 			log.Debug("http error", "code", code)
-		case ddd.IsDomainError(err):
-			code = err.Error()
-			status = http.StatusBadRequest
+		} else if domainCode, ok := ddd.DomainErrorCode(err); ok {
+			code, status = domainCode, http.StatusBadRequest
 			if s, ok := cfg.errorStatuses[code]; ok {
 				status = s
 			}
 			log.Debug("domain error", "code", code)
-		default:
+		} else {
 			log.Error("handler error", "error", err)
 		}
 

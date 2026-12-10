@@ -69,6 +69,10 @@ func NewConsumer(cfg ConsumerConfig) *Consumer {
 // same message with backoff and does not advance past it, so handlers must
 // be idempotent. A payload that cannot be decoded is logged and skipped —
 // retrying cannot fix it.
+//
+// On shutdown the consumer stops at the message in hand: the offsets of the
+// messages already handled are committed, the rest of the fetched batch is
+// left for the next start.
 func Subscribe[T proto.Message](c *Consumer, contract Contract[T], handle func(ctx context.Context, msg T, meta Meta) error) {
 	if _, dup := c.handlers[contract.Topic]; dup {
 		panic(fmt.Sprintf("kafka: duplicate subscription for topic %s", contract.Topic))
@@ -100,6 +104,9 @@ func (c *Consumer) Ping(ctx context.Context) error {
 	}
 	return client.Ping(ctx)
 }
+
+// commitTimeout bounds one offset commit, including the last one on shutdown.
+const commitTimeout = 5 * time.Second
 
 // retryBackoff returns the delay before the attempt-th retry (1-based),
 // capped at 30s.
@@ -156,13 +163,21 @@ func (c *Consumer) Run(ctx context.Context) error {
 
 		var done []*kgo.Record
 		fetches.EachRecord(func(record *kgo.Record) {
+			if ctx.Err() != nil {
+				return // shutting down: the rest of the fetch stays uncommitted and redelivers
+			}
 			if c.handleWithRetry(ctx, record) {
 				done = append(done, record)
 			}
 		})
 
 		if len(done) > 0 {
-			if err := client.CommitRecords(ctx, done...); err != nil && ctx.Err() == nil {
+			// not ctx: on shutdown it is already cancelled, and the work
+			// finished before the cancel would be redelivered after a restart
+			commitCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+			err := client.CommitRecords(commitCtx, done...)
+			cancel()
+			if err != nil {
 				c.cfg.Logger.Error("kafka: committing offsets", "error", err)
 			}
 		}
@@ -180,7 +195,7 @@ func (c *Consumer) handleWithRetry(ctx context.Context, record *kgo.Record) bool
 
 	msgCtx := ctx
 	if id := meta.Headers[requestid.Header]; id != "" {
-		msgCtx = requestid.With(ctx, id)
+		msgCtx = requestid.WithIncoming(ctx, id)
 	}
 
 	for attempt := 1; ; attempt++ {

@@ -43,8 +43,14 @@ func (t *liteTx) AfterCommit(fn func(ctx context.Context)) {
 // the read→write upgrade. Reads that need no transaction use
 // ddd.NoTransaction and never contend.
 //
+// The wait for the write lock is not bounded by ctx: the driver's busy wait
+// ignores cancellation, so WithinTx can block for the whole busy_timeout
+// (5s) behind another process's write transaction, whatever ctx's deadline.
+//
 // Nested calls are not supported — pass the Transaction token down the call
-// stack instead of starting a new one.
+// stack instead of starting a new one. A nested call waits out busy_timeout
+// and fails; on an in-memory database (one connection) it blocks until ctx
+// ends, and so does a ddd.NoTransaction query made inside fn.
 func (c *Client) WithinTx(ctx context.Context, fn func(tx ddd.Transaction) error) error {
 	tx, err := c.db.BeginTx(ctx, nil)
 	if err != nil {

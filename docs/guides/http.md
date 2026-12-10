@@ -29,6 +29,17 @@ err := httpapi.Run(ctx, r, cfg.HTTPAddr) // serves until ctx cancel, then gracef
 
 `NewRouter` returns a plain `*gin.Engine` with the standard middleware chain installed (request-id → recovery → error mapping). From there on it is ordinary Gin — groups, custom middleware, the whole ecosystem.
 
+Two defaults differ from a bare `gin.New()`:
+
+- Unknown routes answer `404` with `{"error":{"code":"not_found",...}}`. Call `r.NoRoute(...)` to replace it, for example with an HTML page.
+- No proxy is trusted, so `c.ClientIP()` returns the address of the direct peer and ignores `X-Forwarded-For`. Behind a load balancer, name it with `r.SetTrustedProxies([]string{"10.0.0.0/8"})`.
+
+## Serving
+
+`httpapi.Run(ctx, r, addr)` listens on a TCP address. `httpapi.Serve(ctx, r, lis)` takes a listener the caller opened: a Unix socket, an inherited fd, or a port the OS picked in a test. Both serve until `ctx` is cancelled and then give in-flight requests 10 seconds to finish. Requests still running after that have their connections closed, which cancels their request contexts, and the call returns an error. Handlers must return when their request context is cancelled.
+
+The server limits request headers to 10 seconds and idle keep-alive connections to 2 minutes. It sets no limit on the body or the handler, since uploads and streaming responses need their own. Put those on the route, with `http.MaxBytesReader` and a context deadline.
+
 Each feature exposes its routes from the adapter; the composition root mounts them:
 
 ```go
@@ -80,7 +91,7 @@ Every error response has one shape:
 | Error | Response |
 |---|---|
 | `*httpapi.HTTPError` (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `NewError`) | its status + code |
-| ddd domain error (`ddd.IsDomainError`) | 400 (or the `WithErrorStatus` mapping) + the domain code |
+| ddd domain error (`ddd.IsDomainError`), also wrapped | 400 (or the `WithErrorStatus` mapping) + the domain code, without the wrapping text |
 | anything else, or a panic | 500 `"internal_error"` — details logged server-side, never sent |
 
 Two properties worth knowing:
@@ -123,3 +134,4 @@ r.ServeHTTP(w, req)
 | Business logic in handlers | Handlers bind, call a use-case, respond |
 | Reading `gin.Context` keys for identity | Principal lives in `c.Request.Context()` via the `auth` package |
 | Raw `binding`-less DTO fields | Every input field carries a `binding` tag |
+| Using `c.ClientIP()` for rate limits or audit behind a proxy without `SetTrustedProxies` | Name the proxies; until then `ClientIP()` is the proxy's address, which is safe but not the client's |
