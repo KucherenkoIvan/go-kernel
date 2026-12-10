@@ -37,7 +37,7 @@ assets, _ := fs.Sub(staticFS, "static")
 webui.Static(r, "/static", assets)
 ```
 
-Each page is parsed as its own template set (layouts + partials + the page), so every page can define `content` without collisions. `Render` executes through `base`; output is buffered — a template error becomes a proper error response, never a half-written page.
+Each page is parsed as its own template set (layouts + partials + the page), so every page can define `content` without collisions. `Render` executes through `base`, or the page file on its own when there are no layouts; output is buffered — a template error becomes a proper error response, never a half-written page.
 
 ## Pages and fragments (the htmx loop)
 
@@ -90,6 +90,10 @@ web := r.Group("/", webui.ErrorPages(renderer, "error",
 ```
 
 The error page template receives `webui.ErrorPageData{Status, Code, RequestID}` — same information as the JSON body, same masking guarantee (internals are logged, never rendered).
+
+An unknown URL is answered by the router, not by the group, so it gets `httpapi`'s JSON `404 not_found`. For an HTML page there, set `r.NoRoute` to a handler that renders one.
+
+`webui.Static` serves files only. A directory path such as `/static/` answers 404, not a listing of the embedded tree.
 
 Known gap, accepted for now: a **panic** in a web handler is recovered by the global chain and produces a JSON 500, not an error page. Rare enough to live with; revisit if it ever matters.
 

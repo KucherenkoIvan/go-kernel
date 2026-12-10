@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"maps"
 	"path"
 	"strings"
 
@@ -40,8 +41,10 @@ type rendererConfig struct {
 type Option func(*rendererConfig)
 
 // WithFuncs adds template functions available to all pages and fragments.
+// May be given multiple times; a later function replaces an earlier one of
+// the same name.
 func WithFuncs(funcs template.FuncMap) Option {
-	return func(c *rendererConfig) { c.funcs = funcs }
+	return func(c *rendererConfig) { maps.Copy(c.funcs, funcs) }
 }
 
 // NewRenderer parses templates from fsys (typically an embed.FS, via fs.Sub
@@ -90,7 +93,7 @@ func (r *Renderer) Render(c *gin.Context, status int, page string, data any) {
 		httpapi.Fail(c, fmt.Errorf("webui: unknown page %q", page))
 		return
 	}
-	root := page
+	root := page + ".html" // the page file itself, as ParseFS names it
 	if t.Lookup("base") != nil {
 		root = "base"
 	}
