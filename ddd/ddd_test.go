@@ -121,6 +121,26 @@ func TestIsDomainError(t *testing.T) {
 	}
 }
 
+func TestDomainErrorCode(t *testing.T) {
+	if code, ok := ddd.DomainErrorCode(&couponExhaustedError{}); !ok || code != "coupon_exhausted" {
+		t.Errorf("bare domain error: got %q %v", code, ok)
+	}
+	wrapped := fmt.Errorf("loading coupon from 10.0.0.5: %w", &couponExhaustedError{})
+	if code, ok := ddd.DomainErrorCode(wrapped); !ok || code != "coupon_exhausted" {
+		t.Errorf("wrapped domain error: got %q %v, want the code without the wrapping text", code, ok)
+	}
+	joined := errors.Join(errors.New("audit log is down"), &couponExhaustedError{})
+	if code, ok := ddd.DomainErrorCode(joined); !ok || code != "coupon_exhausted" {
+		t.Errorf("joined domain error: got %q %v", code, ok)
+	}
+	if code, ok := ddd.DomainErrorCode(errors.New("db is down")); ok || code != "" {
+		t.Errorf("plain error: got %q %v", code, ok)
+	}
+	if _, ok := ddd.DomainErrorCode(nil); ok {
+		t.Error("nil has no code")
+	}
+}
+
 func TestFakeTxManager(t *testing.T) {
 	m := &dddtest.FakeTxManager{}
 

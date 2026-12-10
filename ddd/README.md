@@ -7,7 +7,7 @@ Base building blocks for the domain and application layers. Zero dependencies �
 - `TxManager` / `Transaction` / `NoTransaction` — the transaction port and token
 - `AfterCommit` — post-commit hooks on the token (what makes commit-gated event delivery possible)
 - `Clock`, `IDGenerator`, `NewEntityID` (UUIDv7) — determinism ports for time and ids
-- `DomainError` + `IsDomainError` — the marker separating expected business errors from failures
+- `DomainError` + `IsDomainError` / `DomainErrorCode` — the marker separating expected business errors from failures, and the code transports send for one
 
 ```go
 type Coupon struct {

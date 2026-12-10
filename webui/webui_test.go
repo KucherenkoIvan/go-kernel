@@ -2,6 +2,7 @@ package webui_test
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -102,6 +103,9 @@ func TestErrorPages_CoexistWithJSON(t *testing.T) {
 		webui.WithErrorStatus("coupon_exhausted", http.StatusConflict),
 	))
 	web.GET("/page-domain", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
+	web.GET("/page-wrapped", func(c *gin.Context) {
+		httpapi.Fail(c, fmt.Errorf("select on 10.0.0.5: %w", &couponExhaustedError{}))
+	})
 	web.GET("/page-internal", func(c *gin.Context) { httpapi.Fail(c, errors.New("db exploded")) })
 	web.GET("/page-http", func(c *gin.Context) { httpapi.Fail(c, httpapi.NotFound("no_such_page")) })
 
@@ -115,6 +119,13 @@ func TestErrorPages_CoexistWithJSON(t *testing.T) {
 	}
 	if !strings.Contains(w.Body.String(), "<small>") {
 		t.Fatalf("request id missing: %q", w.Body.String())
+	}
+
+	// a wrapped domain error keeps its code and mapping, and the wrapping text stays out
+	w = do(r, "GET", "/page-wrapped", nil)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "<p>coupon_exhausted</p>") ||
+		strings.Contains(w.Body.String(), "10.0.0.5") {
+		t.Fatalf("wrapped domain page: %d %q", w.Code, w.Body.String())
 	}
 
 	// internals masked in HTML too

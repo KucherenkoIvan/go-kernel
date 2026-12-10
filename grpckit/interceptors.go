@@ -68,12 +68,14 @@ func recoverPanic(log *slog.Logger, err *error) {
 // failure: a client cancel is routine and logged at debug; a deadline, or an
 // Unavailable that may be a real outage, is logged at warn.
 func handlerError(ctx context.Context, log *slog.Logger, err error, codeFor func(string) codes.Code) error {
-	switch {
-	case err == nil:
+	if err == nil {
 		return nil
-	case ddd.IsDomainError(err):
-		log.Debug("domain error", "code", err.Error())
+	}
+	if code, ok := ddd.DomainErrorCode(err); ok {
+		log.Debug("domain error", "code", code)
 		return encodeError(err, codeFor)
+	}
+	switch {
 	case endedByContext(ctx, err):
 		ended := status.FromContextError(ctx.Err())
 		switch {

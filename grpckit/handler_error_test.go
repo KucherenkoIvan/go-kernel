@@ -39,6 +39,7 @@ func TestHandlerError_CodesAndLogLevels(t *testing.T) {
 		log      string
 	}{
 		{"domain error", live, &notFoundError{}, codes.FailedPrecondition, "thing_not_found", "DEBUG", "domain error"},
+		{"wrapped domain error keeps its code only", live, fmt.Errorf("select on 10.0.0.5: %w", &notFoundError{}), codes.FailedPrecondition, "thing_not_found", "DEBUG", "domain error"},
 		{"domain error wins after the end", cancelled, &notFoundError{}, codes.FailedPrecondition, "thing_not_found", "DEBUG", "domain error"},
 		{"ctx.Err after cancel", cancelled, context.Canceled, codes.Canceled, "context canceled", "DEBUG", "rpc cancelled"},
 		{"wrapped ctx.Err after cancel", cancelled, fmt.Errorf("query: %w", context.Canceled), codes.Canceled, "context canceled", "DEBUG", "rpc cancelled"},

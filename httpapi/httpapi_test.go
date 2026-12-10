@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -37,6 +38,9 @@ func newRouter(t *testing.T) *gin.Engine {
 	})
 	r.GET("/domain-error", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
 	r.GET("/mapped-error", func(c *gin.Context) { httpapi.Fail(c, &couponNotFoundError{}) })
+	r.GET("/wrapped-error", func(c *gin.Context) {
+		httpapi.Fail(c, fmt.Errorf("select on 10.0.0.5:5432: %w", &couponNotFoundError{}))
+	})
 	r.GET("/http-error", func(c *gin.Context) {
 		httpapi.Fail(c, httpapi.BadRequest("invalid_request", errors.New("field x is required")))
 	})
@@ -96,6 +100,16 @@ func TestDomainError_WithErrorStatusMapping(t *testing.T) {
 	w, body := do(t, newRouter(t), "GET", "/mapped-error", nil)
 	if w.Code != http.StatusNotFound || body.Error.Code != "coupon_not_found" {
 		t.Fatalf("got %d %+v", w.Code, body)
+	}
+}
+
+func TestDomainError_WrappedKeepsCodeAndMapping(t *testing.T) {
+	w, body := do(t, newRouter(t), "GET", "/wrapped-error", nil)
+	if w.Code != http.StatusNotFound || body.Error.Code != "coupon_not_found" {
+		t.Fatalf("got %d %+v", w.Code, body)
+	}
+	if strings.Contains(w.Body.String(), "10.0.0.5") {
+		t.Error("wrapping text leaked to the client")
 	}
 }
 

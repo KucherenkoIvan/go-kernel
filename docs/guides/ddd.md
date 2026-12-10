@@ -113,7 +113,7 @@ type CouponExhaustedError struct{ ddd.DomainError } // embed the marker
 func (e *CouponExhaustedError) Error() string { return "coupon_exhausted" }
 ```
 
-`ddd.IsDomainError(err)` walks the chain and answers "expected business variant or failure?" — transports map domain errors to 4xx/rich statuses and mask everything else as 500/Internal. The code (`Error()`) travels across service boundaries intact (see [gRPC](./grpc.md)). Full decision tree: [domain layer](../architecture/2-domain-layer.md#domain-errors).
+`ddd.IsDomainError(err)` walks the chain and answers "expected business variant or failure?" — transports map domain errors to 4xx/rich statuses and mask everything else as 500/Internal. The code (`Error()`) travels across service boundaries intact (see [gRPC](./grpc.md)). `ddd.DomainErrorCode(err)` returns that code for a domain error anywhere in the chain. Transports send it, so a domain error wrapped with `fmt.Errorf("loading coupon: %w", err)` reaches the client as its code alone, with its status mapping intact. Full decision tree: [domain layer](../architecture/2-domain-layer.md#domain-errors).
 
 ## Testing with dddtest
 

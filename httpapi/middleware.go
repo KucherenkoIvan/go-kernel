@@ -64,7 +64,8 @@ func recoveryMiddleware(logger *slog.Logger) gin.HandlerFunc {
 // contract. Precedence:
 //
 //  1. *HTTPError            → its status and code
-//  2. ddd domain error      → 400 (or the WithErrorStatus mapping), code = Error()
+//  2. ddd domain error      → 400 (or the WithErrorStatus mapping), code = its Error(),
+//     without any text wrapped around it
 //  3. anything else         → 500 "internal_error", details logged, never sent
 func errorMiddleware(logger *slog.Logger, statusFor func(code string) int) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -81,18 +82,18 @@ func errorMiddleware(logger *slog.Logger, statusFor func(code string) int) gin.H
 		)
 
 		var httpErr *HTTPError
-		switch {
-		case errors.As(err, &httpErr):
+		if errors.As(err, &httpErr) {
 			log.Debug("http error", "code", httpErr.Code, "cause", httpErr.Unwrap())
 			c.JSON(httpErr.Status, errorResponse(c, httpErr.Code))
-		case ddd.IsDomainError(err):
-			code := err.Error()
+			return
+		}
+		if code, ok := ddd.DomainErrorCode(err); ok {
 			log.Debug("domain error", "code", code)
 			c.JSON(statusFor(code), errorResponse(c, code))
-		default:
-			log.Error("handler error", "error", err)
-			c.JSON(http.StatusInternalServerError, internalErrorResponse(c))
+			return
 		}
+		log.Error("handler error", "error", err)
+		c.JSON(http.StatusInternalServerError, internalErrorResponse(c))
 	}
 }
 

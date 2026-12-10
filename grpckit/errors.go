@@ -30,15 +30,15 @@ func (e *RemoteDomainError) GRPCStatus() *status.Status { return e.Status }
 
 // encodeError converts a handler error into a gRPC status. A domain error
 // becomes a status with an ErrorInfo detail carrying its code (by the ddd
-// convention the code is Error()). Anything else is masked as codes.Internal
-// so internals never leak to clients; existing statuses pass through.
+// convention the code is Error(); text wrapped around it is not sent).
+// Anything else is masked as codes.Internal so internals never leak to
+// clients; existing statuses pass through.
 func encodeError(err error, codeFor func(code string) codes.Code) error {
 	if err == nil {
 		return nil
 	}
 
-	if ddd.IsDomainError(err) {
-		code := err.Error()
+	if code, ok := ddd.DomainErrorCode(err); ok {
 		st := status.New(codeFor(code), code)
 		if detailed, dErr := st.WithDetails(&errdetails.ErrorInfo{
 			Reason: code,

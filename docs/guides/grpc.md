@@ -236,7 +236,7 @@ The server interceptor maps the error a handler (or a custom interceptor) return
 
 | Handler returns | Client receives | Logged |
 |---|---|---|
-| ddd domain error (`ddd.IsDomainError`), also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code | debug |
+| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code; text wrapped around the error is not sent | debug |
 | once the RPC's own context has ended: `ctx.Err()` (possibly wrapped), or a status `Canceled`, `DeadlineExceeded` or `Unavailable` (what `Send`/`Recv` return then) | status `Canceled` or `DeadlineExceeded`, from the context | cancel: debug; deadline: warn; `Unavailable`: warn |
 | a gRPC status error (`status.Error`, also wrapped) | that status, unchanged; a wrapped one carries the wrapping text as its message | error |
 | any other error, or a panic | status `Internal` with the message `"internal error"` — internals are logged server-side, never sent | error |
@@ -245,7 +245,7 @@ The second row is about RPCs ending, not failing: the client went away, the dead
 
 A client's deadline usually reaches the handler as a cancel, not as a deadline: the client gives up at its deadline and cancels the stream, and on a fast link that arrives before the server's own timer fires. The warn-level `"rpc deadline exceeded"` shows up when the server-side deadline wins (a slow link, or a deadline the server sets itself).
 
-Return domain errors and `status.Error` values as they are: wrapping a status with `fmt.Errorf("lookup: %w", err)` sends `"lookup: rpc error: ..."` to the client.
+Return `status.Error` values as they are: wrapping a status with `fmt.Errorf("lookup: %w", err)` sends `"lookup: rpc error: ..."` to the client. A wrapped domain error is safe, the client gets its code alone.
 
 On the client, the interceptor restores domain errors as `*grpckit.RemoteDomainError` — `ddd.IsDomainError` keeps working **across the service boundary**, and callers branch on the code:
 

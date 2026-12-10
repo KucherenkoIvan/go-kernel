@@ -80,7 +80,7 @@ Every error response has one shape:
 | Error | Response |
 |---|---|
 | `*httpapi.HTTPError` (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `NewError`) | its status + code |
-| ddd domain error (`ddd.IsDomainError`) | 400 (or the `WithErrorStatus` mapping) + the domain code |
+| ddd domain error (`ddd.IsDomainError`), also wrapped | 400 (or the `WithErrorStatus` mapping) + the domain code, without the wrapping text |
 | anything else, or a panic | 500 `"internal_error"` — details logged server-side, never sent |
 
 Two properties worth knowing:
