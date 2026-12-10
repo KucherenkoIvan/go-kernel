@@ -22,7 +22,10 @@ All of this is automatic — `httpapi`, `grpckit`, `kafka`, and `outbox` handle 
 ctx = requestid.With(ctx, id)   // put an id on the context
 id := requestid.From(ctx)       // read it ("" if none)
 ctx = requestid.Ensure(ctx)     // guarantee one (generates UUIDv7 if absent)
+ctx = requestid.WithIncoming(ctx, header) // an id from outside: kept if well-formed, else generated
 ```
+
+An id that arrives from outside the process is copied into logs, gRPC metadata, Kafka headers and outbox rows on every later hop. `WithIncoming` keeps it only when it is 1 to 128 visible ASCII characters and generates a new one otherwise. The kernel transports use it for the `x-request-id` they receive.
 
 ## When you touch it directly
 

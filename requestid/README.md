@@ -5,6 +5,7 @@ The shared request-id context — one package, one context key, so an id set at 
 - `Header` — the wire name (`x-request-id`) in HTTP headers, gRPC metadata, and Kafka headers
 - `With` / `From` — put/read the id on a context
 - `Ensure` — guarantee an id, generating a UUIDv7 if absent
+- `WithIncoming` — take an id received from outside; one that is not 1 to 128 visible ASCII characters is replaced by a generated id
 
 ```go
 ctx = requestid.With(ctx, id)         // seed at an edge

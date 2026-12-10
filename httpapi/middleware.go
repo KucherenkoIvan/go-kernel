@@ -31,7 +31,7 @@ func requestIDMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx := c.Request.Context()
 		if id := c.GetHeader(requestid.Header); id != "" {
-			ctx = requestid.With(ctx, id)
+			ctx = requestid.WithIncoming(ctx, id)
 		} else {
 			ctx = requestid.Ensure(ctx)
 		}

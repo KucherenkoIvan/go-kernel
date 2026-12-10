@@ -195,7 +195,7 @@ func (c *Consumer) handleWithRetry(ctx context.Context, record *kgo.Record) bool
 
 	msgCtx := ctx
 	if id := meta.Headers[requestid.Header]; id != "" {
-		msgCtx = requestid.With(ctx, id)
+		msgCtx = requestid.WithIncoming(ctx, id)
 	}
 
 	for attempt := 1; ; attempt++ {

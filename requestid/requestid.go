@@ -26,6 +26,33 @@ func From(ctx context.Context) string {
 	return id
 }
 
+// maxIncomingLen bounds an id accepted from outside the process.
+const maxIncomingLen = 128
+
+// WithIncoming puts an id received from outside the process (an HTTP header,
+// gRPC metadata, a Kafka header) into the context. The id is copied into
+// logs, headers and outbox rows on every later hop, so it is accepted only
+// when it is 1 to 128 visible ASCII characters; otherwise a new id is
+// generated, as Ensure does.
+func WithIncoming(ctx context.Context, id string) context.Context {
+	if !wellFormed(id) {
+		return With(ctx, ddd.NewEntityID())
+	}
+	return With(ctx, id)
+}
+
+func wellFormed(id string) bool {
+	if id == "" || len(id) > maxIncomingLen {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= ' ' || id[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
+
 // Ensure returns a context that is guaranteed to carry a request id,
 // generating one (UUIDv7) if absent.
 func Ensure(ctx context.Context) context.Context {
