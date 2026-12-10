@@ -6,7 +6,7 @@ Base building blocks for the domain and application layers. Zero dependencies �
 - `Event[T]` + `NewEvent` / `NewEventAt` — domain events with a UUIDv7 id and typed payload
 - `TxManager` / `Transaction` / `NoTransaction` — the transaction port and token
 - `AfterCommit` — post-commit hooks on the token (what makes commit-gated event delivery possible)
-- `Clock`, `IDGenerator`, `NewEntityID` (UUIDv7) — determinism ports for time and ids
+- `Clock`, `IDGenerator`, `NewEntityID` (UUIDv7, strictly increasing within a process) — determinism ports for time and ids
 - `DomainError` + `IsDomainError` / `DomainErrorCode` — the marker separating expected business errors from failures, and the code transports send for one
 
 ```go
