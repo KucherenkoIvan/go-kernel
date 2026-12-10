@@ -45,7 +45,9 @@ func WithErrorStatus(domainCode string, status int) RouterOption {
 
 // NewRouter creates a *gin.Engine with the standard middleware chain
 // installed. Mount feature routes on it (plain gin from here on — groups,
-// custom middleware, the whole ecosystem), then start it with Run:
+// custom middleware, the whole ecosystem), then start it with Run. Unknown
+// routes answer 404 "not_found" in the error contract, and no proxy is
+// trusted for c.ClientIP() until r.SetTrustedProxies names one:
 //
 //	r := httpapi.NewRouter(httpapi.WithLogger(logger))
 //	couponHandlers.RegisterRoutes(r.Group("/api"))
@@ -70,10 +72,16 @@ func NewRouter(opts ...RouterOption) *gin.Engine {
 		gin.SetMode(gin.ReleaseMode)
 	}
 	r := gin.New()
+	// gin trusts every proxy by default, so c.ClientIP() would take any
+	// client's X-Forwarded-For at face value. Trust none until the service
+	// names its proxies with r.SetTrustedProxies.
+	_ = r.SetTrustedProxies(nil)
 	r.Use(
 		requestIDMiddleware(),
 		recoveryMiddleware(cfg.logger),
 		errorMiddleware(cfg.logger, statusFor),
 	)
+	// unknown routes answer in the error contract too; r.NoRoute replaces it
+	r.NoRoute(func(c *gin.Context) { Fail(c, NotFound("not_found")) })
 	return r
 }

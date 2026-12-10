@@ -130,6 +130,31 @@ func TestInternalError_Masked(t *testing.T) {
 	}
 }
 
+func TestUnknownRoute_UsesTheErrorContract(t *testing.T) {
+	w, body := do(t, newRouter(t), "GET", "/no-such-route", nil)
+	if w.Code != http.StatusNotFound || body.Error.Code != "not_found" || body.Error.RequestID == "" {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestClientIP_IgnoresForwardedForByDefault(t *testing.T) {
+	r := newRouter(t)
+	r.GET("/ip", func(c *gin.Context) { c.String(http.StatusOK, c.ClientIP()) })
+	w, _ := do(t, r, "GET", "/ip", map[string]string{"X-Forwarded-For": "203.0.113.7"})
+	if strings.Contains(w.Body.String(), "203.0.113.7") {
+		t.Fatalf("ClientIP took the client's X-Forwarded-For: %q", w.Body.String())
+	}
+}
+
+func TestRequestID_MalformedIncomingIsReplaced(t *testing.T) {
+	long := strings.Repeat("a", 500)
+	w, _ := do(t, newRouter(t), "GET", "/ok", map[string]string{requestid.Header: long})
+	got := w.Header().Get(requestid.Header)
+	if got == "" || got == long {
+		t.Fatalf("response id = %q, want a generated one", got)
+	}
+}
+
 func TestPanic_Becomes500(t *testing.T) {
 	w, body := do(t, newRouter(t), "GET", "/panic", nil)
 	if w.Code != http.StatusInternalServerError || body.Error.Code != "internal_error" {

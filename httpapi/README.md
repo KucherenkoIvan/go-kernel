@@ -6,7 +6,8 @@ JSON REST APIs on Gin with the same guarantees as `grpckit`, HTTP edition. The c
 - `Fail(c, err)` — the single failure path; the middleware maps `*HTTPError` → its status, domain errors → 400 or the `WithErrorStatus` mapping, everything else → masked 500
 - Uniform error body: `{"error":{"code":"coupon_exhausted","requestId":"..."}}`
 - `BadRequest` / `Unauthorized` / `Forbidden` / `NotFound` / `NewError` — transport-level errors
-- `Run` — serve until ctx cancel, then graceful shutdown
+- `Run` / `Serve` — serve on a TCP address or a caller's listener until ctx cancel, then graceful shutdown bounded at 10s; header and idle timeouts set
+- Unknown routes answer `404 not_found` in the same body; no proxy is trusted for `c.ClientIP()` until `r.SetTrustedProxies` names one
 
 ```go
 r := httpapi.NewRouter(httpapi.WithErrorStatus("coupon_not_found", http.StatusNotFound))
