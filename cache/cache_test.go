@@ -2,6 +2,7 @@ package cache_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -156,5 +157,45 @@ func TestJSONHelpers(t *testing.T) {
 	got, ok, err := cache.GetJSON[overview](ctx, store, k)
 	if err != nil || !ok || got.ID != "o-1" || got.Count != 3 {
 		t.Fatalf("got %+v ok=%v err=%v", got, ok, err)
+	}
+}
+
+func TestInMemory_ReturnsCopies(t *testing.T) {
+	store := cache.NewInMemory()
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+
+	if err := store.Set(ctx, "k", []byte("value"), 0); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ := store.Get(ctx, "k")
+	got[0] = 'X'
+	many, _ := store.MGet(ctx, "k")
+	many["k"][1] = 'X'
+
+	if again, _, _ := store.Get(ctx, "k"); string(again) != "value" {
+		t.Fatalf("a caller changed the cached bytes: %q", again)
+	}
+}
+
+// A Get that finds an expired entry must not delete the value a concurrent
+// Set has just stored under the same key.
+func TestInMemory_ExpiredGetKeepsAConcurrentSet(t *testing.T) {
+	store := cache.NewInMemory()
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := context.Background()
+
+	for round := 0; round < 50000; round++ {
+		_ = store.Set(ctx, "k", []byte("old"), time.Nanosecond)
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); _, _, _ = store.Get(ctx, "k") }()
+		go func() { defer wg.Done(); _ = store.Set(ctx, "k", []byte("new"), 0) }()
+		wg.Wait()
+
+		if ok, _ := store.Has(ctx, "k"); !ok {
+			t.Fatalf("round %d: the fresh value was deleted", round)
+		}
 	}
 }
