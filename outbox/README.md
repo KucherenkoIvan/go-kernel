@@ -1,10 +1,10 @@
 # outbox
 
-Transactional outbox: events are written to the `outbox` table in the same transaction as the business data, and a relay publishes them to Kafka — at-least-once, in creation order.
+Transactional outbox: events are written to the `outbox` table in the same transaction as the business data, and a relay publishes them to Kafka — at-least-once, in the order they were enqueued.
 
-- `MigrationSQL` — the table schema (the package's contract; applying it is the service's duty)
+- `MigrationSQL` — the table schema (the package's contract; applying it is the service's duty); `seq`, an identity column, is the primary key and the relay's order
 - `Enqueue` — typed insert inside the business transaction, request-id preserved in headers
-- `Relay` — fetch → publish → delete in one tx; `serialized` mode (advisory lock, global order) or `parallel` (`SKIP LOCKED`, no ordering); `BatchTimeout` bounds a hung publish; a row that cannot be published blocks the rows behind it and is never skipped; wired as an `app.Adapter`
+- `Relay` — fetch → publish → delete in one tx; `serialized` mode (advisory lock, global order) or `parallel` (`SKIP LOCKED`, order per topic and key); `BatchTimeout` bounds a hung publish; a row that cannot be published blocks the rows behind it and is never skipped; wired as an `app.Adapter`
 - `RelayOnce` — manual tick for tests; `PendingStats` — queue depth + oldest-row age for alerting
 
 ```go

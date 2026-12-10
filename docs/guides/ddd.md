@@ -103,7 +103,7 @@ func (c *CreateCouponCommand) Execute(ctx context.Context, code string) (domain.
 }
 ```
 
-`ddd.NewEntityID()` is the package-level UUIDv7 generator (time-ordered — ids sort by creation time, which the outbox relies on).
+`ddd.NewEntityID()` is the package-level UUIDv7 generator. Ids sort by creation time to the millisecond; two ids made in the same millisecond sort at random, so an id is not a tiebreak for "which came first". Where order matters, sort by a column the database assigns, as the outbox does with its `seq`.
 
 ## Domain errors
 

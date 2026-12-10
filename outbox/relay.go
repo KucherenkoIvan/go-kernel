@@ -23,12 +23,13 @@ type Mode string
 
 const (
 	// ModeSerialized (default): pg_try_advisory_xact_lock elects exactly one
-	// relayer per iteration; strict global ORDER BY id. Keep it while one
+	// relayer per iteration; global ORDER BY seq. Keep it while one
 	// relayer's throughput covers the load.
 	ModeSerialized Mode = "serialized"
 	// ModeParallel: FOR UPDATE SKIP LOCKED — concurrent relayers take
-	// disjoint rows. No ordering: one relayer can publish a later batch
-	// before another publishes an earlier one, also within one Kafka key.
+	// disjoint rows. Order holds per topic and key: a relayer leaves a row
+	// alone while an earlier row with the same topic and key is in another
+	// relayer's hands. Rows with different keys, or with no key, interleave.
 	ModeParallel Mode = "parallel"
 )
 
@@ -104,8 +105,11 @@ func (r *Relay) Run(ctx context.Context) error {
 	}
 }
 
-// RelayOnce drains the outbox (repeated batches until empty) and reports how
-// many messages were published. Exported for tests and manual ticks.
+// RelayOnce relays batch after batch until one comes back short, and reports
+// how many messages were published. In ModeSerialized that drains the
+// outbox; in ModeParallel a batch is also short when rows wait for another
+// relayer, and those go out on a later call. Exported for tests and manual
+// ticks.
 func (r *Relay) RelayOnce(ctx context.Context) (int, error) {
 	total := 0
 	for {
@@ -118,10 +122,31 @@ func (r *Relay) RelayOnce(ctx context.Context) (int, error) {
 }
 
 type row struct {
-	id      string
+	seq     int64
 	msg     kafka.RawMessage
 	headers []byte
 }
+
+const fetchSerialized = `SELECT seq, topic, key, payload, headers FROM outbox ORDER BY seq LIMIT $1`
+
+// fetchParallel locks a batch other relayers have not taken, then drops every
+// keyed row that has an earlier row with the same topic and key outside the
+// batch: that row is locked by another relayer, which may still be publishing
+// it or may roll back, and publishing past it would break the key's order.
+// The dropped rows stay locked until this transaction ends and are picked up
+// on a later iteration.
+const fetchParallel = `
+WITH locked AS (
+	SELECT seq, topic, key, payload, headers FROM outbox
+	ORDER BY seq LIMIT $1 FOR UPDATE SKIP LOCKED
+)
+SELECT seq, topic, key, payload, headers FROM locked l
+WHERE l.key IS NULL OR NOT EXISTS (
+	SELECT 1 FROM outbox earlier
+	WHERE earlier.topic = l.topic AND earlier.key = l.key AND earlier.seq < l.seq
+	  AND earlier.seq NOT IN (SELECT seq FROM locked)
+)
+ORDER BY seq`
 
 func (r *Relay) relayBatch(ctx context.Context) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.BatchTimeout)
@@ -143,10 +168,9 @@ func (r *Relay) relayBatch(ctx context.Context) (int, error) {
 			}
 		}
 
-		// id is UUIDv7 → ORDER BY id is strict creation order
-		query := `SELECT id, topic, key, payload, headers FROM outbox ORDER BY id LIMIT $1`
+		query := fetchSerialized
 		if r.cfg.Mode == ModeParallel {
-			query += ` FOR UPDATE SKIP LOCKED`
+			query = fetchParallel
 		}
 		rows, err := q.Query(ctx, query, r.cfg.BatchSize)
 		if err != nil {
@@ -160,19 +184,19 @@ func (r *Relay) relayBatch(ctx context.Context) (int, error) {
 			return nil
 		}
 
-		ids := make([]string, 0, len(batch))
+		seqs := make([]int64, 0, len(batch))
 		msgs := make([]kafka.RawMessage, 0, len(batch))
 		for _, item := range batch {
-			ids = append(ids, item.id)
+			seqs = append(seqs, item.seq)
 			msgs = append(msgs, item.msg)
 		}
 
 		if err := r.producer.SendRaw(ctx, msgs...); err != nil {
-			// tx rolls back, rows stay; the first id tells which row to look at
-			// when the same batch keeps failing
-			return fmt.Errorf("publishing %d rows starting at %s: %w", len(batch), ids[0], err)
+			// tx rolls back, rows stay; the first seq tells which row to look
+			// at when the same batch keeps failing
+			return fmt.Errorf("publishing %d rows starting at seq %d: %w", len(batch), seqs[0], err)
 		}
-		if _, err := q.Exec(ctx, `DELETE FROM outbox WHERE id = ANY($1)`, ids); err != nil {
+		if _, err := q.Exec(ctx, `DELETE FROM outbox WHERE seq = ANY($1)`, seqs); err != nil {
 			return fmt.Errorf("deleting published rows: %w", err)
 		}
 		published = len(batch)
@@ -192,7 +216,7 @@ func scanRows(rows interface {
 	for rows.Next() {
 		var item row
 		var key *string
-		if err := rows.Scan(&item.id, &item.msg.Topic, &key, &item.msg.Payload, &item.headers); err != nil {
+		if err := rows.Scan(&item.seq, &item.msg.Topic, &key, &item.msg.Payload, &item.headers); err != nil {
 			return nil, fmt.Errorf("scanning outbox row: %w", err)
 		}
 		if key != nil {
@@ -200,7 +224,7 @@ func scanRows(rows interface {
 		}
 		if len(item.headers) > 0 {
 			if err := json.Unmarshal(item.headers, &item.msg.Headers); err != nil {
-				return nil, fmt.Errorf("decoding headers of outbox row %s: %w", item.id, err)
+				return nil, fmt.Errorf("decoding headers of outbox row %d: %w", item.seq, err)
 			}
 		}
 		batch = append(batch, item)

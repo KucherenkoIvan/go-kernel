@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -97,7 +99,7 @@ func TestEnqueueAndRelay_EndToEnd(t *testing.T) {
 		t.Fatalf("published %d / sent %d, want 2", n, len(producer.sent))
 	}
 
-	// order preserved (UUIDv7 ids), payload/key/headers intact
+	// order preserved, payload/key/headers intact
 	first := producer.sent[0]
 	if first.Key != "o-1" || first.Topic != kafkacontracts.ExampleOrderPlaced.Topic {
 		t.Fatalf("first message: %+v", first)
@@ -223,5 +225,120 @@ func TestPendingStats(t *testing.T) {
 	count, age, err = relay.PendingStats(ctx)
 	if err != nil || count != 1 || age == nil {
 		t.Fatalf("stats after enqueue: count=%d age=%v err=%v", count, age, err)
+	}
+}
+
+// Messages enqueued back to back in one transaction leave in that order.
+func TestRelay_KeepsTheOrderOfOneTransaction(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+
+	const total = 50
+	err := c.WithinTx(ctx, func(tx ddd.Transaction) error {
+		for i := 0; i < total; i++ {
+			if err := outbox.Enqueue(ctx, c.Resolve(tx), kafkacontracts.ExampleOrderPlaced,
+				&eventsexamplev1.OrderPlacedEvent{OrderId: strconv.Itoa(i)}, outbox.WithKey("o-1")); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	producer := &fakeProducer{}
+	relay := outbox.NewRelay(c, producer, outbox.RelayConfig{Logger: discard(), BatchSize: 7})
+	if n, err := relay.RelayOnce(ctx); err != nil || n != total {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	for i, sent := range producer.sent {
+		msg, err := kafka.Decode(kafkacontracts.ExampleOrderPlaced, sent.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if msg.GetOrderId() != strconv.Itoa(i) {
+			t.Fatalf("message %d is %q: the relay changed the order", i, msg.GetOrderId())
+		}
+	}
+}
+
+// slowProducer records what it is given after a random pause, so relayers
+// that publish at the same time interleave.
+type slowProducer struct {
+	mu    sync.Mutex
+	byKey map[string][]int
+	count int
+}
+
+func (p *slowProducer) SendRaw(_ context.Context, msgs ...kafka.RawMessage) error {
+	time.Sleep(time.Duration(rand.IntN(3)) * time.Millisecond)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range msgs {
+		msg, err := kafka.Decode(kafkacontracts.ExampleOrderPlaced, m.Payload)
+		if err != nil {
+			return err
+		}
+		n, _ := strconv.Atoi(msg.GetOrderId())
+		p.byKey[m.Key] = append(p.byKey[m.Key], n)
+		p.count++
+	}
+	return nil
+}
+
+// Several relayers in ModeParallel take disjoint batches and publish at the
+// same time. Messages that share a key still leave in the order they were
+// enqueued.
+func TestRelay_ParallelKeepsOrderPerKey(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+
+	const total = 300
+	keys := []string{"a", "b", "c", "d", ""} // "" is a message without a key
+	for i := 0; i < total; i++ {
+		var opts []outbox.Option
+		if key := keys[i%len(keys)]; key != "" {
+			opts = append(opts, outbox.WithKey(key))
+		}
+		if err := outbox.Enqueue(ctx, c.Resolve(ddd.NoTransaction), kafkacontracts.ExampleOrderPlaced,
+			&eventsexamplev1.OrderPlacedEvent{OrderId: strconv.Itoa(i)}, opts...); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	producer := &slowProducer{byKey: map[string][]int{}}
+	deadline := time.Now().Add(30 * time.Second)
+	var wg sync.WaitGroup
+	for r := 0; r < 3; r++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			relay := outbox.NewRelay(c, producer, outbox.RelayConfig{
+				Logger: discard(), Mode: outbox.ModeParallel, BatchSize: 10,
+			})
+			for pendingCount(t, c) > 0 && time.Now().Before(deadline) {
+				if _, err := relay.RelayOnce(ctx); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if producer.count != total || pendingCount(t, c) != 0 {
+		t.Fatalf("published %d of %d, %d still pending", producer.count, total, pendingCount(t, c))
+	}
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		got := producer.byKey[key]
+		for i := 1; i < len(got); i++ {
+			if got[i] < got[i-1] {
+				t.Fatalf("key %q: message %d was published after %d", key, got[i], got[i-1])
+			}
+		}
 	}
 }
