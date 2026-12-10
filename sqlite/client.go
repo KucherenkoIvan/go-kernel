@@ -12,10 +12,14 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
+	msqlite "modernc.org/sqlite" // also registers the "sqlite" database/sql driver
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Client wraps the embedded database. It is the production implementation
@@ -27,6 +31,49 @@ type Client struct {
 	db *sql.DB
 }
 
+// busyTimeout is how long a connection waits for another connection's lock
+// (the busy_timeout pragma), and how long Open retries a busy database.
+const busyTimeout = 5 * time.Second
+
+// busyRetryInterval is the pause between attempts in retryBusy.
+const busyRetryInterval = 20 * time.Millisecond
+
+type pragma struct{ name, value string }
+
+type openConfig struct {
+	pragmas      []pragma
+	maxOpenConns int
+}
+
+// Option customizes OpenWith.
+type Option func(*openConfig)
+
+// WithPragma sets a pragma on every pooled connection, e.g.
+//
+//	sqlite.WithPragma("cache_size", "-20000")
+//
+// A pragma run through DB().Exec after opening reaches one connection only;
+// the others keep SQLite's default. Naming one of the service defaults
+// (busy_timeout, journal_mode, foreign_keys) replaces its value.
+func WithPragma(name, value string) Option {
+	return func(c *openConfig) {
+		for i, p := range c.pragmas {
+			if strings.EqualFold(p.name, name) {
+				c.pragmas[i].value = value
+				return
+			}
+		}
+		c.pragmas = append(c.pragmas, pragma{name: name, value: value})
+	}
+}
+
+// WithMaxOpenConns caps the connection pool of a file database; the default
+// is database/sql's unbounded pool. In-memory databases always use exactly
+// one connection.
+func WithMaxOpenConns(n int) Option {
+	return func(c *openConfig) { c.maxOpenConns = n }
+}
+
 // Open opens (creating if missing) the database file and applies the
 // service defaults: WAL journaling (readers don't block the writer),
 // busy_timeout 5s (writers wait instead of failing with SQLITE_BUSY),
@@ -35,30 +82,89 @@ type Client struct {
 // write lock up front, so the deferred read→write upgrade race (the one
 // SQLITE_BUSY that ignores busy_timeout) cannot happen. Together these make
 // same-machine multi-process access safe. Use ":memory:" for tests.
+//
+// path is a file name, not a URI: "?", "#" and "%" in it are literal.
 func Open(path string) (*Client, error) {
-	dsn := fmt.Sprintf("file:%s?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)", path)
+	return OpenWith(path)
+}
 
-	db, err := sql.Open("sqlite", dsn)
+// OpenWith is Open with extra per-connection pragmas and a pool size.
+func OpenWith(path string, opts ...Option) (*Client, error) {
+	cfg := openConfig{pragmas: []pragma{
+		{"busy_timeout", fmt.Sprint(busyTimeout.Milliseconds())},
+		{"journal_mode", "WAL"},
+		{"foreign_keys", "1"},
+	}}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+
+	db, err := sql.Open("sqlite", dsn(path, cfg.pragmas))
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: opening %s: %w", path, err)
 	}
 
-	if strings.Contains(path, ":memory:") {
+	switch {
+	case strings.Contains(path, ":memory:"):
 		// each pooled connection would get its own private memory database —
 		// pin the pool to a single connection
 		db.SetMaxOpenConns(1)
+	case cfg.maxOpenConns > 0:
+		db.SetMaxOpenConns(cfg.maxOpenConns)
 	}
 
-	if err := db.Ping(); err != nil {
+	// Two processes opening a new file at once collide on the switch to WAL,
+	// which fails with SQLITE_BUSY without waiting for busy_timeout.
+	if err := retryBusy(context.Background(), busyTimeout, db.Ping); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: opening %s: %w", path, err)
 	}
 	return &Client{db: db}, nil
 }
 
+// dsn builds the driver's data source name. The driver and SQLite both read
+// it as a URI, so the characters that are URI syntax are escaped in path.
+func dsn(path string, pragmas []pragma) string {
+	escaped := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
+	query := "_txlock=immediate"
+	for _, p := range pragmas {
+		query += "&_pragma=" + url.QueryEscape(p.name+"("+p.value+")")
+	}
+	return "file:" + escaped + "?" + query
+}
+
+// retryBusy calls fn until it stops failing with SQLITE_BUSY, wait has
+// passed, or ctx ends, and returns fn's last error.
+func retryBusy(ctx context.Context, wait time.Duration, fn func() error) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := fn()
+		if err == nil || !isBusy(err) || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(busyRetryInterval):
+		}
+	}
+}
+
+func isBusy(err error) bool {
+	var sqliteErr *msqlite.Error
+	// extended result codes (SQLITE_BUSY_SNAPSHOT, ...) keep the primary
+	// code in the low byte
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
 // MustOpen is Open that panics on error — for use in main().
 func MustOpen(path string) *Client {
-	client, err := Open(path)
+	return MustOpenWith(path)
+}
+
+// MustOpenWith is OpenWith that panics on error — for use in main().
+func MustOpenWith(path string, opts ...Option) *Client {
+	client, err := OpenWith(path, opts...)
 	if err != nil {
 		panic(err)
 	}
