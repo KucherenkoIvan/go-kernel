@@ -67,13 +67,17 @@ The use-case stays untouched — `Save(tx) → Publish(tx, PopEvents())` in one 
 
 ```go
 relay := outbox.NewRelay(db, producer, outbox.RelayConfig{
-	// Interval: 10s, BatchSize: 100, Mode: serialized — the defaults
+	// Interval: 10s, BatchSize: 100, BatchTimeout: 30s, Mode: serialized — the defaults
 })
 
 app.Adapter{Name: "outbox-relay", Run: relay.Run}
 ```
 
 The relay drains the table on every tick (repeated batches until empty), inside one transaction per batch. A publish failure rolls the batch back — rows stay, the next tick retries.
+
+`BatchTimeout` bounds one batch. When Kafka does not answer in time, the batch rolls back and the relay logs the failure with the id of the batch's first row, then the next tick starts from the same rows. Without the bound a broker outage would leave the relay silent with a transaction open.
+
+The relay never skips a row. A row that Kafka keeps rejecting, for example a message over the broker's size limit, stops everything behind it until someone fixes or removes it, because publishing around it would break the order. Alert on the oldest row's age (see Monitoring) to catch that.
 
 ### Modes
 
@@ -82,8 +86,8 @@ Overlap-protection between ticks and between replicas depends on `Mode`:
 | | `serialized` (default) | `parallel` |
 |---|---|---|
 | Mechanism | `pg_try_advisory_xact_lock` — exactly one relayer per iteration | `FOR UPDATE SKIP LOCKED` — concurrent relayers take disjoint rows |
-| Ordering | strict global `ORDER BY id` | per Kafka key only |
-| When | consumers expect global order; one relayer's throughput covers the load; simple debugging | high throughput; ordering delegated to partition keys; multiple replicas scale publishing |
+| Ordering | global `ORDER BY id` | none: one relayer can publish a later batch before another publishes an earlier one, also within one Kafka key |
+| When | consumers depend on order; one relayer's throughput covers the load; simple debugging | high throughput and consumers that do not depend on order; multiple replicas scale publishing |
 
 ### Monitoring
 
@@ -123,6 +127,6 @@ See [`outbox/outbox_test.go`](../../outbox/outbox_test.go) for the full pattern,
 |-------------|-------------|---------------|
 | Save and publish without a shared transaction | Data and events diverge on crashes | `Enqueue` inside the business `WithinTx` |
 | Direct Kafka for business-critical events | At-most-once: a crash loses the event | Outbox |
-| Two relays in `parallel` mode with order-sensitive consumers | Global order is gone | `serialized`, or key-based ordering |
+| `parallel` mode with order-sensitive consumers | Batches of different relayers interleave, also within one key | `serialized` |
 | Deleting rows before the publish succeeds | Lost events | The relay's fetch→publish→delete is one tx — keep it that way |
 | Alerting on queue *count* only | A steady small count can still mean "stuck oldest row" | Alert on `PendingStats` oldest age |

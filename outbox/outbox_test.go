@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
 	eventsexamplev1 "github.com/KucherenkoIvan/go-kernel/contracts/gen/events/example/v1"
 	"github.com/KucherenkoIvan/go-kernel/contracts/kafkacontracts"
@@ -145,6 +146,43 @@ func TestRelay_RollbackOnPublishFailure(t *testing.T) {
 	}
 	if pendingCount(t, c) != 0 {
 		t.Fatal("outbox not drained after recovery")
+	}
+}
+
+// hungProducer never answers until its context ends — a broker outage.
+type hungProducer struct{}
+
+func (hungProducer) SendRaw(ctx context.Context, _ ...kafka.RawMessage) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestRelay_BatchTimeoutEndsAHungPublish(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+
+	if err := outbox.Enqueue(ctx, c.Resolve(ddd.NoTransaction), kafkacontracts.ExampleOrderPlaced,
+		&eventsexamplev1.OrderPlacedEvent{OrderId: "o-hung"}); err != nil {
+		t.Fatal(err)
+	}
+
+	relay := outbox.NewRelay(c, hungProducer{}, outbox.RelayConfig{Logger: discard(), BatchTimeout: 200 * time.Millisecond})
+	start := time.Now()
+	_, err := relay.RelayOnce(ctx)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the batch timeout", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("RelayOnce took %s with a 200ms batch timeout", elapsed)
+	}
+	if pendingCount(t, c) != 1 {
+		t.Fatal("row must survive a timed-out publish")
+	}
+
+	// broker recovers → the row is published, nothing was skipped
+	producer := &fakeProducer{}
+	if n, err := outbox.NewRelay(c, producer, outbox.RelayConfig{Logger: discard()}).RelayOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("recovery run: n=%d err=%v", n, err)
 	}
 }
 

@@ -4,7 +4,7 @@ Transactional outbox: events are written to the `outbox` table in the same trans
 
 - `MigrationSQL` — the table schema (the package's contract; applying it is the service's duty)
 - `Enqueue` — typed insert inside the business transaction, request-id preserved in headers
-- `Relay` — fetch → publish → delete in one tx; `serialized` mode (advisory lock, strict global order) or `parallel` (`SKIP LOCKED`); wired as an `app.Adapter`
+- `Relay` — fetch → publish → delete in one tx; `serialized` mode (advisory lock, global order) or `parallel` (`SKIP LOCKED`, no ordering); `BatchTimeout` bounds a hung publish; a row that cannot be published blocks the rows behind it and is never skipped; wired as an `app.Adapter`
 - `RelayOnce` — manual tick for tests; `PendingStats` — queue depth + oldest-row age for alerting
 
 ```go
