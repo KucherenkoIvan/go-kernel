@@ -55,6 +55,10 @@ type Option func(*openConfig)
 // A pragma run through DB().Exec after opening reaches one connection only;
 // the others keep SQLite's default. Naming one of the service defaults
 // (busy_timeout, journal_mode, foreign_keys) replaces its value.
+//
+// The driver runs busy_timeout first and the rest in alphabetical order, so
+// a pragma that must precede journal_mode (page_size on a new file) has no
+// effect here.
 func WithPragma(name, value string) Option {
 	return func(c *openConfig) {
 		for i, p := range c.pragmas {
@@ -69,7 +73,9 @@ func WithPragma(name, value string) Option {
 
 // WithMaxOpenConns caps the connection pool of a file database; the default
 // is database/sql's unbounded pool. In-memory databases always use exactly
-// one connection.
+// one connection. With a cap of 1, a ddd.NoTransaction query made inside
+// WithinTx waits for the connection the transaction holds until its context
+// ends.
 func WithMaxOpenConns(n int) Option {
 	return func(c *openConfig) { c.maxOpenConns = n }
 }

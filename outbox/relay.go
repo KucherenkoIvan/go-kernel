@@ -42,6 +42,10 @@ type RelayConfig struct {
 	// does not answer in time the batch rolls back, the failure is logged
 	// and the next tick starts again from the same rows, instead of the
 	// relay sitting silent with a transaction open. Default 30s.
+	//
+	// Keep it above the time a healthy broker needs for a full batch: a
+	// batch that always takes longer is never deleted, and the messages
+	// Kafka did accept are published again on every tick.
 	BatchTimeout time.Duration
 	// Mode defaults to ModeSerialized.
 	Mode Mode

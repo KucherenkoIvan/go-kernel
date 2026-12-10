@@ -9,7 +9,8 @@ import (
 
 // Static serves embedded assets (vendored htmx, css, images) under
 // relativePath with cache headers. Only files are served: a directory path
-// answers 404 instead of a listing of the embedded tree.
+// answers 404 instead of a listing of the embedded tree, and an index.html
+// is not served for its directory.
 //
 //	//go:embed static
 //	var staticFS embed.FS

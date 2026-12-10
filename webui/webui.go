@@ -93,7 +93,13 @@ func (r *Renderer) Render(c *gin.Context, status int, page string, data any) {
 		httpapi.Fail(c, fmt.Errorf("webui: unknown page %q", page))
 		return
 	}
-	root := page + ".html" // the page file itself, as ParseFS names it
+	// Without layouts the page renders on its own: the template it defines
+	// under its own name if it has one, else the file's top-level body,
+	// which ParseFS names after the file.
+	root := page + ".html"
+	if own := t.Lookup(page); own != nil && own.Tree != nil {
+		root = page
+	}
 	if t.Lookup("base") != nil {
 		root = "base"
 	}

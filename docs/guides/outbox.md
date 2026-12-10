@@ -75,7 +75,7 @@ app.Adapter{Name: "outbox-relay", Run: relay.Run}
 
 The relay drains the table on every tick (repeated batches until empty), inside one transaction per batch. A publish failure rolls the batch back — rows stay, the next tick retries.
 
-`BatchTimeout` bounds one batch. When Kafka does not answer in time, the batch rolls back and the relay logs the failure with the id of the batch's first row, then the next tick starts from the same rows. Without the bound a broker outage would leave the relay silent with a transaction open.
+`BatchTimeout` bounds one batch. When Kafka does not answer in time, the batch rolls back and the relay logs the failure with the id of the batch's first row, then the next tick starts from the same rows. Without the bound a broker outage would leave the relay silent with a transaction open. Keep it above the time a healthy broker needs for a full batch. A batch that always takes longer is never deleted, and the messages Kafka did accept are published again on every tick, so lower `BatchSize` or raise `BatchTimeout` when the log shows repeated timeouts.
 
 The relay never skips a row. A row that Kafka keeps rejecting, for example a message over the broker's size limit, stops everything behind it until someone fixes or removes it, because publishing around it would break the order. Alert on the oldest row's age (see Monitoring) to catch that.
 

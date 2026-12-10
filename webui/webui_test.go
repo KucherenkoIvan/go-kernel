@@ -193,6 +193,23 @@ func TestRender_PageWithoutLayouts(t *testing.T) {
 	}
 }
 
+// The other way to write a page without layouts: a template defined under
+// the page's own name.
+func TestRender_PageWithoutLayouts_NamedDefine(t *testing.T) {
+	renderer, err := webui.NewRenderer(fstest.MapFS{
+		"pages/hello.html": &fstest.MapFile{Data: []byte(`{{define "hello"}}<h1>hello {{.}}</h1>{{end}}`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httpapi.NewRouter(httpapi.WithLogger(discard()))
+	r.GET("/", func(c *gin.Context) { renderer.Render(c, http.StatusOK, "hello", "world") })
+
+	if w := do(r, "GET", "/", nil); w.Code != 200 || w.Body.String() != "<h1>hello world</h1>" {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
 func TestWithFuncs_Accumulates(t *testing.T) {
 	renderer, err := webui.NewRenderer(
 		fstest.MapFS{"pages/p.html": &fstest.MapFile{Data: []byte(`{{one}}{{two}}`)}},
