@@ -88,6 +88,8 @@ The relay drains the table on every tick (repeated batches until empty), inside 
 
 `BatchTimeout` bounds one batch. When Kafka does not answer in time, the batch rolls back and the relay logs the failure with the id of the batch's first row, then the next tick starts from the same rows. Without the bound a broker outage would leave the relay silent with a transaction open. Keep it above the time a healthy broker needs for a full batch. A batch that always takes longer is never deleted, and the messages Kafka did accept are published again on every tick, so lower `BatchSize` or raise `BatchTimeout` when the log shows repeated timeouts.
 
+Before each iteration the relay pings the broker (any producer with a `Ping` method, which `*kafka.Producer` has). While the ping fails it fetches nothing and logs the failure, so a tick during an outage costs one ping and no database transaction.
+
 The relay never skips a row. A row that Kafka keeps rejecting, for example a message over the broker's size limit, stops everything behind it until someone fixes or removes it, because publishing around it would break the order. Alert on the oldest row's age (see Monitoring) to catch that.
 
 ### Modes
@@ -104,7 +106,7 @@ In `parallel` mode a relayer leaves a keyed row alone while an earlier row with 
 
 ### Ordering
 
-`seq` comes from the database, so it is one sequence for every replica, and rows written by one transaction keep the order of their `Enqueue` calls. An id made in the application cannot do that: each replica has its own clock, and time-based ids made in the same millisecond sort at random.
+`seq` comes from the database, so it is one sequence for every replica, and rows written by one transaction keep the order of their `Enqueue` calls. An id made in the application cannot do that across replicas: each replica has its own clock.
 
 One limit remains, in both modes. `seq` is assigned when a row is inserted, not when its transaction commits. Of two concurrent transactions the one with the higher `seq` can commit first and be published first. Messages about one aggregate are safe when the use-case saves the aggregate before it enqueues the events, in the same transaction: the second transaction then waits on the first one's row and takes its `seq` after the first has committed. Messages about unrelated aggregates have no such anchor, so do not build a consumer on the global order of concurrent transactions.
 
@@ -148,6 +150,6 @@ See [`outbox/outbox_test.go`](../../outbox/outbox_test.go) for the full pattern,
 | Direct Kafka for business-critical events | At-most-once: a crash loses the event | Outbox |
 | `parallel` mode with consumers that need order across keys | Batches of different relayers interleave; order holds only per topic and key | `serialized` |
 | Enqueueing an aggregate's events before saving the aggregate | Two transactions on one aggregate can take their `seq` in either order | `Save(tx)` first, then `Publish(tx, PopEvents())` |
-| Sorting business tables by a UUIDv7 id to get "creation order" | Ids made in the same millisecond sort at random | A database-assigned column, like the outbox `seq` |
+| Sorting a table that several processes write by a UUIDv7 id to get "creation order" | Ids are ordered within one process only; across processes they follow each clock | A database-assigned column, like the outbox `seq` |
 | Deleting rows before the publish succeeds | Lost events | The relay's fetch→publish→delete is one tx — keep it that way |
 | Alerting on queue *count* only | A steady small count can still mean "stuck oldest row" | Alert on `PendingStats` oldest age |

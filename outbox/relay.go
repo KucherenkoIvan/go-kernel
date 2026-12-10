@@ -14,9 +14,17 @@ import (
 
 // RawProducer is what the relay publishes through — *kafka.Producer in
 // production, a fake in tests.
+//
+// A producer that also has Ping(ctx) error, as *kafka.Producer does, is
+// pinged before every RelayOnce. While the ping fails the relay fetches
+// nothing: a tick during a broker outage costs one ping, not a database
+// transaction held open until BatchTimeout.
 type RawProducer interface {
 	SendRaw(ctx context.Context, msgs ...kafka.RawMessage) error
 }
+
+// pingTimeout bounds the broker check before an iteration.
+const pingTimeout = 5 * time.Second
 
 // Mode controls overlap-protection between relay iterations (and replicas).
 type Mode string
@@ -111,6 +119,15 @@ func (r *Relay) Run(ctx context.Context) error {
 // relayer, and those go out on a later call. Exported for tests and manual
 // ticks.
 func (r *Relay) RelayOnce(ctx context.Context) (int, error) {
+	if pinger, ok := r.producer.(interface{ Ping(context.Context) error }); ok {
+		pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
+		err := pinger.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			return 0, fmt.Errorf("outbox: broker unreachable, nothing relayed: %w", err)
+		}
+	}
+
 	total := 0
 	for {
 		n, err := r.relayBatch(ctx)

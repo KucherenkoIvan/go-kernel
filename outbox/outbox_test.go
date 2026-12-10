@@ -228,6 +228,46 @@ func TestPendingStats(t *testing.T) {
 	}
 }
 
+// downProducer is a producer whose broker is unreachable until up is set.
+type downProducer struct {
+	fakeProducer
+	up bool
+}
+
+func (p *downProducer) Ping(context.Context) error {
+	if !p.up {
+		return errors.New("no broker answers")
+	}
+	return nil
+}
+
+func TestRelay_SkipsTheIterationWhileTheBrokerIsUnreachable(t *testing.T) {
+	c := integrationClient(t)
+	ctx := context.Background()
+
+	if err := outbox.Enqueue(ctx, c.Resolve(ddd.NoTransaction), kafkacontracts.ExampleOrderPlaced,
+		&eventsexamplev1.OrderPlacedEvent{OrderId: "o-down"}); err != nil {
+		t.Fatal(err)
+	}
+
+	producer := &downProducer{}
+	relay := outbox.NewRelay(c, producer, outbox.RelayConfig{Logger: discard()})
+
+	n, err := relay.RelayOnce(ctx)
+	if err == nil || n != 0 {
+		t.Fatalf("n=%d err=%v, want an error and nothing relayed", n, err)
+	}
+	if len(producer.sent) != 0 || pendingCount(t, c) != 1 {
+		t.Fatalf("sent %d, pending %d: nothing may be published or removed while the broker is down",
+			len(producer.sent), pendingCount(t, c))
+	}
+
+	producer.up = true
+	if n, err := relay.RelayOnce(ctx); err != nil || n != 1 {
+		t.Fatalf("after recovery: n=%d err=%v", n, err)
+	}
+}
+
 // Messages enqueued back to back in one transaction leave in that order.
 func TestRelay_KeepsTheOrderOfOneTransaction(t *testing.T) {
 	c := integrationClient(t)
