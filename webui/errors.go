@@ -14,8 +14,11 @@ import (
 
 // ErrorPageData is what the error page template receives.
 type ErrorPageData struct {
-	Status    int
-	Code      string
+	Status int
+	Code   string
+	// Details are a domain error's own (ddd.DomainErrorDetails); nil for
+	// every other error.
+	Details   map[string]string
 	RequestID string
 }
 
@@ -70,6 +73,7 @@ func ErrorPages(r *Renderer, page string, opts ...ErrorPagesOption) gin.HandlerF
 		)
 
 		status, code := http.StatusInternalServerError, "internal_error"
+		var details map[string]string
 		var httpErr *httpapi.HTTPError
 		if errors.As(err, &httpErr) {
 			status, code = httpErr.Status, httpErr.Code
@@ -79,7 +83,11 @@ func ErrorPages(r *Renderer, page string, opts ...ErrorPagesOption) gin.HandlerF
 			if s, ok := cfg.errorStatuses[code]; ok {
 				status = s
 			}
-			log.Debug("domain error", "code", code)
+			if details = ddd.DomainErrorDetails(err); details != nil {
+				log.Debug("domain error", "code", code, "details", details)
+			} else {
+				log.Debug("domain error", "code", code)
+			}
 		} else {
 			log.Error("handler error", "error", err)
 		}
@@ -87,6 +95,7 @@ func ErrorPages(r *Renderer, page string, opts ...ErrorPagesOption) gin.HandlerF
 		r.Render(c, status, page, ErrorPageData{
 			Status:    status,
 			Code:      code,
+			Details:   details,
 			RequestID: requestid.From(c.Request.Context()),
 		})
 	}

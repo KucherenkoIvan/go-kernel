@@ -236,7 +236,7 @@ The server interceptor maps the error a handler (or a custom interceptor) return
 
 | Handler returns | Client receives | Logged |
 |---|---|---|
-| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code; text wrapped around the error is not sent | debug |
+| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code and the error's [details](#error-details); text wrapped around the error is not sent | debug; warn when its details are left out or its code cannot be sent |
 | once the RPC's own context has ended: `ctx.Err()` (possibly wrapped), or a status `Canceled`, `DeadlineExceeded` or `Unavailable` (what `Send`/`Recv` return then) | status `Canceled` or `DeadlineExceeded`, from the context | cancel: debug; deadline: warn; `Unavailable`: warn |
 | a gRPC status error (`status.Error`, also wrapped) | that status, unchanged; a wrapped one carries the wrapping text as its message | error |
 | any other error, or a panic | status `Internal` with the message `"internal error"` — internals are logged server-side, never sent | error |
@@ -257,6 +257,46 @@ if errors.As(err, &remote) && remote.Code == "coupon_exhausted" {
 	// expected business variant
 }
 ```
+
+### Error details
+
+A domain error with an `ErrorDetails()` method (see [ddd](./ddd.md#domain-errors)) has its details sent in the same `ErrorInfo`, as its metadata. The client finds them on the restored error:
+
+```go
+var remote *grpckit.RemoteDomainError
+if errors.As(err, &remote) && remote.Code == "quota_exceeded" {
+	limit := remote.Details["limit"] // "" when the server sent none
+}
+```
+
+- **`Details` is nil when the error has none.** Reading a key from it is safe.
+- **Details stop at the caller.** The server wrote them for the service that called it. When a use-case returns a downstream service's domain error to its own clients, the code travels on and the details do not, whichever transport answers and however the error is wrapped. To pass a fact on, return a domain error of your own with an `ErrorDetails()` that names it.
+- **The status must fit in the trailers.** The status goes base64-encoded in a trailer next to the code, and a peer or proxy that limits headers to 8 KiB refuses more, which costs the client the code too. A domain error may take 6 KiB of that, measured as grpc-go writes it. For a short ASCII code that is about 4 KiB of keys and values, less about 7 bytes per entry. Details that push it over, or that are not valid UTF-8, are left out: the client gets the code alone and the server logs `domain error details not sent` at warn with the reason.
+- **The code must be short and valid UTF-8.** A code that is not valid UTF-8 goes out as a plain status the client cannot tell from any other failure. A code of kilobytes is over the limit on its own and may not arrive at all. The server logs `domain error code not sent as it should be` at warn in both cases. Codes are names like `coupon_exhausted`, so this means a bug.
+- **A domain error never maps to `codes.OK`.** `WithErrorCode(code, codes.OK)` panics at start: gRPC would send the handler's error as a success.
+
+## grpc-go's own log
+
+grpc-go logs on its own (connection failures, transport errors, what it thinks of a misbehaving peer). Left alone it writes its errors to stderr as plain text lines, past the service's logger and its JSON format, and drops everything else. Route it through the service's logger in `main`:
+
+```go
+logger := observability.NewLogger("myservice")
+slog.SetDefault(logger)
+grpckit.SetGRPCLogger(logger) // before the first server or connection
+```
+
+| grpc-go logs at | The service's log gets |
+|---|---|
+| error, fatal | error |
+| warning | debug, with `severity=warning` |
+| info | debug, with `severity=info` |
+
+Every line carries `library=grpc`. At the info level the log holds what grpc-go printed before and nothing more; at debug it also shows the connection state changes and failed dial attempts that explain an `Unavailable`.
+
+- **It is not `WithLogger`.** `WithLogger` is where a server logs what its handlers returned. `SetGRPCLogger` is grpc-go's own voice, for servers and clients alike.
+- **Call it once, before gRPC runs.** It replaces a process-wide setting of grpc-go (`grpclog.SetLoggerV2`) that is not safe to change later. A library never calls it; `main` does.
+- **`GRPC_GO_LOG_SEVERITY_LEVEL` and `GRPC_GO_LOG_VERBOSITY_LEVEL` stop applying.** They configure the logger this call replaces. The service's log level decides instead.
+- **After a fatal line grpc-go exits the process** with code 1, as it does without this call. The line is in the service's log first.
 
 ## Custom interceptors
 
@@ -313,6 +353,11 @@ conn, _ := grpckit.Connect("passthrough:///bufnet",
 | Push stream that only watches `stream.Context()` | Also watch the service's ctx and end the stream on shutdown, or every shutdown waits out the grace period |
 | Auth (or any every-RPC concern) registered only with `WithUnaryInterceptor` | Register it with `WithStreamInterceptor` too; streams bypass the unary chain |
 | `stream.Send` from several goroutines | One sending goroutine per stream; fan in through a channel |
+| A detail packed into the code, or a second error type per variant | `ErrorDetails()` on the domain error; the client reads `remote.Details` |
+| Details that hold a document (a dump, a list of thousands of ids) | A few short facts; past about 4 KiB the status goes out without them |
+| Relying on a downstream service's details reaching your own clients | They stop at the caller; return a domain error of your own with the fact |
+| grpc-go's stderr lines next to a JSON log | `grpckit.SetGRPCLogger(logger)` in `main` |
+| `SetGRPCLogger` from a package's `init`, a test helper or a request path | Once in `main`, before the first server or connection |
 | Interceptors passed through `WithGRPCOptions(grpc.UnaryInterceptor(...))` | `WithUnaryInterceptor` / `WithStreamInterceptor`; only those run inside the standard chain |
 | Hand-written `ServerStream` wrapper just to change `Context()` | `grpckit.StreamWithContext(ctx, ss)` |
 | Wrapping a `status.Error` with `fmt.Errorf` before returning it | Return it as is; the wrapping text becomes the client-visible message |

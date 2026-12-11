@@ -33,8 +33,12 @@ type Options struct {
 ```
 
 ```go
+lvl, err := observability.ParseLevel(cfg.LogLevel) // a name from the daemon's own config
+if err != nil {
+	return err
+}
 var level slog.LevelVar
-level.Set(cfg.LogLevel) // a slog.Level from the daemon's own config
+level.Set(lvl)
 
 logger, err := observability.NewLoggerWith("mydaemon", observability.Options{
 	Writer: io.MultiWriter(os.Stderr, recentLines), // recentLines: any io.Writer the caller owns
@@ -52,7 +56,9 @@ slog.SetDefault(logger)
 - **`Format` is checked; the environment is not.** An unknown `Options.Format` is an error (it came from the caller's config and should fail the start); an unknown `LOG_FORMAT` or `LOG_LEVEL` keeps falling back to json/info, as before.
 - The kernel brings no sinks: a ring buffer, a file, a socket are the caller's `io.Writer`. slog's handlers serialize the writes of one logger and the loggers derived from it with `With`, so the writer needs locking of its own only if something else writes to it too.
 
-To parse a level from a config string, `slog.Level` implements `encoding.TextUnmarshaler` (`"debug"`, `"INFO"`, `"warn+2"`).
+`observability.ParseLevel(name)`, used above, turns a level from a flag or a config field into a `slog.Level`. It takes the names `LOG_LEVEL` takes (`debug`, `info`, `warn`, `error`, in any case, an empty name is `info`) and returns an error for any other name, so a mistyped level stops the start instead of logging at info. An explicit level, also the info an empty name gives, means `LOG_LEVEL` is not read.
+
+`LOG_LEVEL` itself stays forgiving: an unknown name there still means info. `slog.Level` also parses itself (`encoding.TextUnmarshaler`), with offsets such as `"warn+2"` that `ParseLevel` refuses.
 
 ## Conventions
 
@@ -85,3 +91,4 @@ Metrics (Prometheus registry + the counters the outbox/relay/consumers should ex
 | `debug` in production "temporarily" | `LOG_LEVEL` is env config — flip it per environment, not in code |
 | Hand-building a `slog.JSONHandler` in main to log somewhere other than stdout (and losing the `service` attribute) | `NewLoggerWith(service, Options{Writer: ...})` |
 | A daemon whose verbosity is whatever `LOG_LEVEL` its environment carries | An explicit `Options.Level` (a `*slog.LevelVar` to change it live) |
+| A hand-written `switch` over level names next to the config | `observability.ParseLevel`, the same names as `LOG_LEVEL` |

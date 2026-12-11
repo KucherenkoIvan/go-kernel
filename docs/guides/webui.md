@@ -89,7 +89,7 @@ web := r.Group("/", webui.ErrorPages(renderer, "error",
 ))
 ```
 
-The error page template receives `webui.ErrorPageData{Status, Code, RequestID}` — same information as the JSON body, same masking guarantee (internals are logged, never rendered).
+The error page template receives `webui.ErrorPageData{Status, Code, Details, RequestID}` — same information as the JSON body, same masking guarantee (internals are logged, never rendered). `Details` is a domain error's own map (see [ddd](./ddd.md#domain-errors)) and nil for any other error. `html/template` escapes its values like any other data.
 
 An unknown URL is answered by the router, not by the group, so it gets `httpapi`'s JSON `404 not_found`. For an HTML page there, set `r.NoRoute` to a handler that renders one.
 

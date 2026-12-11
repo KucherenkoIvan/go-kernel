@@ -8,6 +8,7 @@ Base building blocks for the domain and application layers. Zero dependencies �
 - `AfterCommit` — post-commit hooks on the token (what makes commit-gated event delivery possible)
 - `Clock`, `IDGenerator`, `NewEntityID` (UUIDv7, strictly increasing within a process) — determinism ports for time and ids
 - `DomainError` + `IsDomainError` / `DomainErrorCode` — the marker separating expected business errors from failures, and the code transports send for one
+- `DomainErrorDetails` — what a domain error with an `ErrorDetails() map[string]string` method says besides its code; transports send it next to the code
 
 ```go
 type Coupon struct {
