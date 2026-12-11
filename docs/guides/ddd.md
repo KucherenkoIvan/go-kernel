@@ -134,7 +134,7 @@ func (e *QuotaExceededError) ErrorDetails() map[string]string {
 
 - **Details are part of the contract.** The client reads them, so a key that is renamed or dropped breaks clients like a renamed code does.
 - **Put there only what the client may see.** Details are sent as they are. Nothing masks them.
-- **Keep them small and machine-readable.** A step name, a limit, an id. Text for people is the client's job, by code. gRPC leaves out details that are not valid UTF-8 or that push the status over 4 KiB (see [gRPC](./grpc.md#error-details)).
+- **Keep them small and machine-readable.** A step name, a limit, an id. Text for people is the client's job, by code. gRPC leaves out details that are not valid UTF-8 or that are over about 4 KiB (see [gRPC](./grpc.md#error-details)).
 - **The method is found by its exact signature.** `ErrorDetails() map[string]string`, on the value that is returned as the error. A named map type as the result, or a pointer receiver on an error returned by value, is not found and nothing is sent.
 - **Details go one hop.** A domain error received from another service (`grpckit.RemoteDomainError`) passes its code on to your clients and keeps its details to you.
 

@@ -107,7 +107,7 @@ A domain error with an `ErrorDetails()` method (see [ddd](./ddd.md#domain-errors
 
 The key is absent for an error without details and for every error that is not a domain error. Details are sent as the error returned them, so they hold only what the client may see. A domain error received from a downstream gRPC call answers with its code alone: its details were written for this service and stop here.
 
-HTTP sets no size limit, gRPC does (a status over 4 KiB goes out without details). Keep details to a few short facts and both transports carry them.
+HTTP sets no size limit, gRPC does (past about 4 KiB the status goes out without details). Keep details to a few short facts and both transports carry them.
 
 ## Request id
 

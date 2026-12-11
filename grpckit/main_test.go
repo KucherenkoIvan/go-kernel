@@ -16,12 +16,16 @@ import (
 var grpcLog syncBuffer
 
 // TestMain installs the grpc-go logger before any test starts gRPC, the
-// only moment it may be set, and shows what grpc-go logged if a test fails.
+// only moment it may be set, and shows grpc-go's errors if a test fails.
 func TestMain(m *testing.M) {
 	grpckit.SetGRPCLogger(slog.New(slog.NewTextHandler(&grpcLog, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	code := m.Run()
 	if code != 0 {
-		fmt.Fprintf(os.Stderr, "grpc-go's log:\n%s", grpcLog.String())
+		for _, record := range strings.Split(grpcLog.String(), "\n") {
+			if strings.Contains(record, "level=ERROR") {
+				fmt.Fprintln(os.Stderr, "grpc-go:", record)
+			}
+		}
 	}
 	os.Exit(code)
 }

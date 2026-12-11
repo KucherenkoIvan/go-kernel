@@ -236,7 +236,7 @@ The server interceptor maps the error a handler (or a custom interceptor) return
 
 | Handler returns | Client receives | Logged |
 |---|---|---|
-| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code and the error's [details](#error-details); text wrapped around the error is not sent | debug; warn when its details are left out |
+| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code and the error's [details](#error-details); text wrapped around the error is not sent | debug; warn when its details are left out or its code cannot be sent |
 | once the RPC's own context has ended: `ctx.Err()` (possibly wrapped), or a status `Canceled`, `DeadlineExceeded` or `Unavailable` (what `Send`/`Recv` return then) | status `Canceled` or `DeadlineExceeded`, from the context | cancel: debug; deadline: warn; `Unavailable`: warn |
 | a gRPC status error (`status.Error`, also wrapped) | that status, unchanged; a wrapped one carries the wrapping text as its message | error |
 | any other error, or a panic | status `Internal` with the message `"internal error"` — internals are logged server-side, never sent | error |
@@ -271,8 +271,9 @@ if errors.As(err, &remote) && remote.Code == "quota_exceeded" {
 
 - **`Details` is nil when the error has none.** Reading a key from it is safe.
 - **Details stop at the caller.** The server wrote them for the service that called it. When a use-case returns a downstream service's domain error to its own clients, the code travels on and the details do not, whichever transport answers and however the error is wrapped. To pass a fact on, return a domain error of your own with an `ErrorDetails()` that names it.
-- **The status must fit in 4 KiB.** The status goes base64-encoded in a trailer, and a peer or proxy that limits headers to 8 KiB refuses a larger one, which costs the client the code too. The limit is on the encoded status: the code counts twice and every entry costs about 7 bytes on top of its key and value. Details that push the status over it, or that are not valid UTF-8, are left out: the client gets the code alone and the server logs `domain error details not sent` at warn with the reason.
-- **The code itself must be valid UTF-8.** One that is not goes out as a plain status the client cannot tell from any other failure, and the server logs `domain error sent as a plain status` at warn.
+- **The status must fit in the trailers.** The status goes base64-encoded in a trailer next to the code, and a peer or proxy that limits headers to 8 KiB refuses more, which costs the client the code too. A domain error may take 6 KiB of that, measured as grpc-go writes it. For a short ASCII code that is about 4 KiB of keys and values, less about 7 bytes per entry. Details that push it over, or that are not valid UTF-8, are left out: the client gets the code alone and the server logs `domain error details not sent` at warn with the reason.
+- **The code must be short and valid UTF-8.** A code that is not valid UTF-8 goes out as a plain status the client cannot tell from any other failure. A code of kilobytes is over the limit on its own and may not arrive at all. The server logs `domain error code not sent as it should be` at warn in both cases. Codes are names like `coupon_exhausted`, so this means a bug.
+- **A domain error never maps to `codes.OK`.** `WithErrorCode(code, codes.OK)` panics at start: gRPC would send the handler's error as a success.
 
 ## grpc-go's own log
 
@@ -353,7 +354,7 @@ conn, _ := grpckit.Connect("passthrough:///bufnet",
 | Auth (or any every-RPC concern) registered only with `WithUnaryInterceptor` | Register it with `WithStreamInterceptor` too; streams bypass the unary chain |
 | `stream.Send` from several goroutines | One sending goroutine per stream; fan in through a channel |
 | A detail packed into the code, or a second error type per variant | `ErrorDetails()` on the domain error; the client reads `remote.Details` |
-| Details that hold a document (a dump, a list of thousands of ids) | A few short facts; a status over 4 KiB goes out without them |
+| Details that hold a document (a dump, a list of thousands of ids) | A few short facts; past about 4 KiB the status goes out without them |
 | Relying on a downstream service's details reaching your own clients | They stop at the caller; return a domain error of your own with the fact |
 | grpc-go's stderr lines next to a JSON log | `grpckit.SetGRPCLogger(logger)` in `main` |
 | `SetGRPCLogger` from a package's `init`, a test helper or a request path | Once in `main`, before the first server or connection |

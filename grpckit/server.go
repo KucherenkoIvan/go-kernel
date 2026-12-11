@@ -42,8 +42,13 @@ func WithLogger(logger *slog.Logger) ServerOption {
 //
 //	grpckit.WithErrorCode("coupon_not_found", codes.NotFound)
 //
-// Unmapped domain errors default to codes.FailedPrecondition.
+// Unmapped domain errors default to codes.FailedPrecondition. It panics on
+// codes.OK: gRPC has no failed call with that code, so the handler's error
+// would reach the client as a success with an empty response.
 func WithErrorCode(domainCode string, grpcCode codes.Code) ServerOption {
+	if grpcCode == codes.OK {
+		panic(fmt.Sprintf("grpckit: WithErrorCode(%q, codes.OK): a domain error cannot be sent as a success", domainCode))
+	}
 	return func(c *serverConfig) { c.errorCodes[domainCode] = grpcCode }
 }
 

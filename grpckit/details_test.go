@@ -32,7 +32,7 @@ func detailsFailure(message string) error {
 	case "quota":
 		return fmt.Errorf("account 42 on 10.0.0.5: %w", &quotaExceededError{details: map[string]string{"limit": "10", "unit": "requests"}})
 	case "huge":
-		return &quotaExceededError{details: map[string]string{"dump": strings.Repeat("x", 4096)}}
+		return &quotaExceededError{details: map[string]string{"dump": strings.Repeat("x", 8000)}}
 	case "binary":
 		return &quotaExceededError{details: map[string]string{"key": "\xff\xfe"}}
 	case "downstream":

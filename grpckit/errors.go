@@ -1,6 +1,7 @@
 package grpckit
 
 import (
+	"encoding/base64"
 	"fmt"
 	"unicode/utf8"
 
@@ -38,20 +39,47 @@ func (e *RemoteDomainError) Error() string { return e.Code }
 // GRPCStatus makes status.FromError / status.Code see through this error.
 func (e *RemoteDomainError) GRPCStatus() *status.Status { return e.Status }
 
-// maxStatusSize bounds the encoded status of a domain error that has
-// details. The status travels base64-encoded in a trailer, and a peer or a
-// proxy that limits headers to 8 KiB refuses a larger one: the client then
-// gets a transport failure without the code.
-const maxStatusSize = 4096
+// maxTrailerSize bounds what a domain error's status takes of the response
+// trailers: the status base64-encoded in grpc-status-details-bin plus the
+// code percent-encoded in grpc-message. A peer or a proxy that limits
+// headers to 8 KiB refuses more and the client gets a transport failure
+// without the code. 6 KiB leaves room for the other trailers, the ones a
+// handler sets included.
+const maxTrailerSize = 6 * 1024
+
+// trailerSize is what st takes of the trailers, as grpc-go writes them.
+func trailerSize(st *status.Status) int {
+	return base64.RawStdEncoding.EncodedLen(proto.Size(st.Proto())) + messageSize(st.Message())
+}
+
+// messageSize is the length of grpc-message for msg: grpc-go sends
+// printable ASCII but '%' as it is and every other byte as %XX, an invalid
+// byte as the three of U+FFFD.
+func messageSize(msg string) int {
+	n := 0
+	for _, r := range msg {
+		switch {
+		case r >= ' ' && r <= '~' && r != '%':
+			n++
+		case r == utf8.RuneError:
+			n += 9
+		default:
+			n += 3 * utf8.RuneLen(r)
+		}
+	}
+	return n
+}
 
 // domainStatus is the status a domain error goes out as: an ErrorInfo
 // detail carries its code and details. By the ddd convention the code is
-// the error's Error(); text wrapped around it is not sent.
+// the error's Error(); text wrapped around it is not sent. grpcCode is
+// never codes.OK (WithErrorCode refuses it).
 //
-// Details that cannot be sent are left out and detailsProblem says why. A
-// codeErr means not even the code could be encoded (it is not valid UTF-8):
-// the client gets a plain status and cannot tell it is a domain error.
-func domainStatus(code string, details map[string]string, grpcCode codes.Code) (st *status.Status, detailsProblem string, codeErr error) {
+// Details that cannot be sent are left out and detailsProblem says why.
+// codeProblem says the code itself is in trouble: it cannot be encoded, so
+// the client gets a plain status and cannot tell it is a domain error, or
+// it is so long that the status may be refused even without details.
+func domainStatus(code string, details map[string]string, grpcCode codes.Code) (st *status.Status, detailsProblem, codeProblem string) {
 	plain := status.New(grpcCode, code)
 	withInfo := func(metadata map[string]string) (*status.Status, error) {
 		return plain.WithDetails(&errdetails.ErrorInfo{
@@ -66,18 +94,21 @@ func domainStatus(code string, details map[string]string, grpcCode codes.Code) (
 		switch {
 		case err != nil:
 			detailsProblem = unsendable(details, err)
-		case proto.Size(full.Proto()) > maxStatusSize:
-			detailsProblem = fmt.Sprintf("the status is %d bytes with them, over the limit of %d", proto.Size(full.Proto()), maxStatusSize)
+		case trailerSize(full) > maxTrailerSize:
+			detailsProblem = fmt.Sprintf("the status takes %d bytes of trailers with them, over the limit of %d", trailerSize(full), maxTrailerSize)
 		default:
-			return full, "", nil
+			return full, "", ""
 		}
 	}
 
 	coded, err := withInfo(nil)
 	if err != nil {
-		return plain, detailsProblem, err
+		return plain, detailsProblem, fmt.Sprintf("the code cannot be encoded, the client gets a plain status: %v", err)
 	}
-	return coded, detailsProblem, nil
+	if size := trailerSize(coded); size > maxTrailerSize {
+		codeProblem = fmt.Sprintf("the status takes %d bytes of trailers for the code alone, over the limit of %d: a peer may refuse it", size, maxTrailerSize)
+	}
+	return coded, detailsProblem, codeProblem
 }
 
 // unsendable says why details failed to encode. A protobuf string must be
