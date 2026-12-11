@@ -115,6 +115,27 @@ func (e *CouponExhaustedError) Error() string { return "coupon_exhausted" }
 
 `ddd.IsDomainError(err)` walks the chain and answers "expected business variant or failure?" — transports map domain errors to 4xx/rich statuses and mask everything else as 500/Internal. The code (`Error()`) travels across service boundaries intact (see [gRPC](./grpc.md)). `ddd.DomainErrorCode(err)` returns that code for a domain error anywhere in the chain. Transports send it, so a domain error wrapped with `fmt.Errorf("loading coupon: %w", err)` reaches the client as its code alone, with its status mapping intact. Full decision tree: [domain layer](../architecture/2-domain-layer.md#domain-errors).
 
+A domain error can say more than its code. Give it an `ErrorDetails` method and the transports send the map next to the code:
+
+```go
+type QuotaExceededError struct {
+	ddd.DomainError
+	Limit int
+}
+
+func (e *QuotaExceededError) Error() string { return "quota_exceeded" }
+
+func (e *QuotaExceededError) ErrorDetails() map[string]string {
+	return map[string]string{"limit": strconv.Itoa(e.Limit)}
+}
+```
+
+`ddd.DomainErrorDetails(err)` returns a copy of that map, or nil. It reads the same error in the chain that `DomainErrorCode` reads, so details never travel under another error's code.
+
+- **Details are part of the contract.** The client reads them, so a key that is renamed or dropped breaks clients like a renamed code does.
+- **Put there only what the client may see.** Details are sent as they are. Nothing masks them.
+- **Keep them small and machine-readable.** A step name, a limit, an id. Text for people is the client's job, by code. Over gRPC the keys and values together must fit in 2 KiB (see [gRPC](./grpc.md#error-details)).
+
 ## Testing with dddtest
 
 `ddd/dddtest` makes commands testable without a database:
@@ -138,5 +159,10 @@ func TestUseCoupon(t *testing.T) {
 ```
 
 ## Anti-patterns
+
+| Anti-pattern | The right way |
+|---|---|
+| A detail glued to the code (`quota_exceeded:10`) | `ErrorDetails()` returning `{"limit": "10"}`; the code stays one value to branch on |
+| A message for people, a stack trace or an internal address in the details | A few short facts the client may see; the rest goes to the log |
 
 The domain and application layer tables apply verbatim: [domain](../architecture/2-domain-layer.md#anti-patterns), [application](../architecture/3-application-layer.md). The short version: no infra imports in domain, no invariant checks outside aggregate methods, no `time.Now()`/inline UUIDs in domain, business errors always carry the `ddd.DomainError` marker.

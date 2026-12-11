@@ -27,6 +27,17 @@ type couponNotFoundError struct{ ddd.DomainError }
 
 func (e *couponNotFoundError) Error() string { return "coupon_not_found" }
 
+type quotaExceededError struct {
+	ddd.DomainError
+	limit string
+}
+
+func (e *quotaExceededError) Error() string { return "quota_exceeded" }
+
+func (e *quotaExceededError) ErrorDetails() map[string]string {
+	return map[string]string{"limit": e.limit}
+}
+
 func newRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	r := httpapi.NewRouter(
@@ -40,6 +51,9 @@ func newRouter(t *testing.T) *gin.Engine {
 	r.GET("/mapped-error", func(c *gin.Context) { httpapi.Fail(c, &couponNotFoundError{}) })
 	r.GET("/wrapped-error", func(c *gin.Context) {
 		httpapi.Fail(c, fmt.Errorf("select on 10.0.0.5:5432: %w", &couponNotFoundError{}))
+	})
+	r.GET("/detailed-error", func(c *gin.Context) {
+		httpapi.Fail(c, fmt.Errorf("account 42 on 10.0.0.5: %w", &quotaExceededError{limit: "10"}))
 	})
 	r.GET("/http-error", func(c *gin.Context) {
 		httpapi.Fail(c, httpapi.BadRequest("invalid_request", errors.New("field x is required")))
@@ -110,6 +124,30 @@ func TestDomainError_WrappedKeepsCodeAndMapping(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "10.0.0.5") {
 		t.Error("wrapping text leaked to the client")
+	}
+}
+
+func TestDomainError_DetailsGoNextToTheCode(t *testing.T) {
+	w, body := do(t, newRouter(t), "GET", "/detailed-error", nil)
+	if w.Code != http.StatusBadRequest || body.Error.Code != "quota_exceeded" {
+		t.Fatalf("got %d %+v", w.Code, body)
+	}
+	if len(body.Error.Details) != 1 || body.Error.Details["limit"] != "10" {
+		t.Errorf("details = %v, want limit=10", body.Error.Details)
+	}
+	if !strings.Contains(w.Body.String(), `"details":{"limit":"10"}`) {
+		t.Errorf("body = %s", w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "10.0.0.5") {
+		t.Error("wrapping text leaked to the client")
+	}
+}
+
+func TestErrorsWithoutDetails_HaveNoDetailsKey(t *testing.T) {
+	for _, path := range []string{"/domain-error", "/http-error", "/internal"} {
+		if w, _ := do(t, newRouter(t), "GET", path, nil); strings.Contains(w.Body.String(), "details") {
+			t.Errorf("%s: body = %s, want no details key", path, w.Body.String())
+		}
 	}
 }
 

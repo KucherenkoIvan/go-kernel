@@ -187,6 +187,79 @@ func TestDomainErrorCode(t *testing.T) {
 	}
 }
 
+type startFailedError struct {
+	ddd.DomainError
+	step string
+}
+
+func (e *startFailedError) Error() string { return "start_failed" }
+
+func (e *startFailedError) ErrorDetails() map[string]string {
+	if e.step == "" {
+		return nil
+	}
+	return map[string]string{"step": e.step}
+}
+
+// detailedPlainError has details but is no domain error.
+type detailedPlainError struct{}
+
+func (detailedPlainError) Error() string { return "db is down" }
+func (detailedPlainError) ErrorDetails() map[string]string {
+	return map[string]string{"host": "10.0.0.5"}
+}
+
+func TestDomainErrorDetails(t *testing.T) {
+	failed := &startFailedError{step: "tun"}
+	if got := ddd.DomainErrorDetails(failed); len(got) != 1 || got["step"] != "tun" {
+		t.Errorf("bare domain error: got %v", got)
+	}
+	wrapped := fmt.Errorf("starting node 7: %w", failed)
+	if got := ddd.DomainErrorDetails(wrapped); len(got) != 1 || got["step"] != "tun" {
+		t.Errorf("wrapped domain error: got %v", got)
+	}
+
+	if got := ddd.DomainErrorDetails(&couponExhaustedError{}); got != nil {
+		t.Errorf("a domain error without the method: got %v, want nil", got)
+	}
+	if got := ddd.DomainErrorDetails(&startFailedError{}); got != nil {
+		t.Errorf("a domain error with no details to give: got %v, want nil", got)
+	}
+	if got := ddd.DomainErrorDetails(detailedPlainError{}); got != nil {
+		t.Errorf("an error that is no domain error: got %v, want nil", got)
+	}
+	if got := ddd.DomainErrorDetails(nil); got != nil {
+		t.Errorf("nil: got %v", got)
+	}
+}
+
+func TestDomainErrorDetails_ComeFromTheErrorTheCodeComesFrom(t *testing.T) {
+	// The outer domain error has no details; the inner one's must not be
+	// sent under the outer one's code.
+	err := fmt.Errorf("%w: %w", &couponExhaustedError{}, &startFailedError{step: "tun"})
+	code, _ := ddd.DomainErrorCode(err)
+	if got := ddd.DomainErrorDetails(err); code != "coupon_exhausted" || got != nil {
+		t.Errorf("code %q with details %v, want coupon_exhausted with none", code, got)
+	}
+}
+
+func TestDomainErrorDetails_ReturnsACopy(t *testing.T) {
+	shared := map[string]string{"step": "tun"}
+	err := &sharedDetailsError{details: shared}
+	ddd.DomainErrorDetails(err)["step"] = "changed"
+	if shared["step"] != "tun" {
+		t.Errorf("the error's own map was changed: %v", shared)
+	}
+}
+
+type sharedDetailsError struct {
+	ddd.DomainError
+	details map[string]string
+}
+
+func (e *sharedDetailsError) Error() string                   { return "shared" }
+func (e *sharedDetailsError) ErrorDetails() map[string]string { return e.details }
+
 func TestFakeTxManager(t *testing.T) {
 	m := &dddtest.FakeTxManager{}
 

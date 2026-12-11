@@ -91,13 +91,21 @@ Every error response has one shape:
 | Error | Response |
 |---|---|
 | `*httpapi.HTTPError` (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `NewError`) | its status + code |
-| ddd domain error (`ddd.IsDomainError`), also wrapped | 400 (or the `WithErrorStatus` mapping) + the domain code, without the wrapping text |
+| ddd domain error (`ddd.IsDomainError`), also wrapped | 400 (or the `WithErrorStatus` mapping) + the domain code, without the wrapping text, + its details if it has any |
 | anything else, or a panic | 500 `"internal_error"` — details logged server-side, never sent |
 
 Two properties worth knowing:
 
 - **Domain errors from downstream gRPC calls map automatically.** `grpckit.RemoteDomainError` embeds `ddd.DomainError`, so a use-case that propagates a domain error received from another service still produces a clean 4xx with the original code — no re-mapping code anywhere.
 - **Internals never leak.** Infrastructure errors and panics reach clients only as `"internal_error"`; the real error goes to the log with the request id.
+
+A domain error with an `ErrorDetails()` method (see [ddd](./ddd.md#domain-errors)) adds a `details` object of string values:
+
+```json
+{"error": {"code": "quota_exceeded", "details": {"limit": "10"}, "requestId": "0190..."}}
+```
+
+The key is absent for an error without details and for every error that is not a domain error. Details are sent as the error returned them, so they hold only what the client may see. A domain error received from a downstream gRPC call keeps its details here too.
 
 ## Request id
 
@@ -138,6 +146,7 @@ r.ServeHTTP(w, req)
 | Anti-pattern | The right way |
 |-------------|---------------|
 | `gin.Context` in application or domain code | Handlers extract typed values; use-cases take `context.Context` |
+| A second response shape for errors that carry data | `ErrorDetails()` on the domain error; the body gets `details` next to `code` |
 | Hand-written error JSON in handlers | `httpapi.Fail(c, err)` + the uniform contract |
 | Mapping domain errors to statuses in handlers | Return the domain error; configure `WithErrorStatus` once |
 | Business logic in handlers | Handlers bind, call a use-case, respond |

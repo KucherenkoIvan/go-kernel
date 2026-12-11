@@ -31,7 +31,7 @@ var templates = fstest.MapFS{
 	"pages/items.html": &fstest.MapFile{Data: []byte(
 		`{{define "title"}}items{{end}}{{define "content"}}<ul>{{range .Items}}{{template "row" .}}{{end}}</ul>{{end}}`)},
 	"pages/error.html": &fstest.MapFile{Data: []byte(
-		`{{define "content"}}<h1>{{.Status}}</h1><p>{{.Code}}</p><small>{{.RequestID}}</small>{{end}}`)},
+		`{{define "content"}}<h1>{{.Status}}</h1><p>{{.Code}}</p>{{range $k, $v := .Details}}<i>{{$k}}={{$v}}</i>{{end}}<small>{{.RequestID}}</small>{{end}}`)},
 }
 
 func discard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
@@ -92,6 +92,33 @@ func TestRender_UnknownPageBecomesError(t *testing.T) {
 	w := do(r, "GET", "/nope", nil)
 	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "internal_error") {
 		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
+type quotaExceededError struct{ ddd.DomainError }
+
+func (e *quotaExceededError) Error() string { return "quota_exceeded" }
+
+func (e *quotaExceededError) ErrorDetails() map[string]string {
+	return map[string]string{"limit": "10", "plan": "<b>free</b>"}
+}
+
+func TestErrorPages_TemplateGetsDomainErrorDetails(t *testing.T) {
+	r, renderer := setup(t)
+	web := r.Group("/", webui.ErrorPages(renderer, "error", webui.WithLogger(discard())))
+	web.GET("/quota", func(c *gin.Context) { httpapi.Fail(c, fmt.Errorf("account 42: %w", &quotaExceededError{})) })
+	web.GET("/plain", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
+
+	w := do(r, "GET", "/quota", nil)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "<i>limit=10</i>") {
+		t.Fatalf("got %d %q, want the details on the page", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "<b>free</b>") {
+		t.Errorf("a detail went into the page unescaped: %q", w.Body.String())
+	}
+
+	if w := do(r, "GET", "/plain", nil); strings.Contains(w.Body.String(), "<i>") {
+		t.Errorf("an error without details rendered some: %q", w.Body.String())
 	}
 }
 

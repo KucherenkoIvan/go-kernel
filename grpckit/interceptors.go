@@ -72,8 +72,19 @@ func handlerError(ctx context.Context, log *slog.Logger, err error, codeFor func
 		return nil
 	}
 	if code, ok := ddd.DomainErrorCode(err); ok {
-		log.Debug("domain error", "code", code)
-		return encodeError(err, codeFor)
+		details := ddd.DomainErrorDetails(err)
+		if problem := detailsProblem(details); problem != "" {
+			// The client still branches on the code; the details are
+			// the server's bug to fix.
+			log.Warn("domain error details not sent", "code", code, "reason", problem)
+			details = nil
+		}
+		if details != nil {
+			log.Debug("domain error", "code", code, "details", details)
+		} else {
+			log.Debug("domain error", "code", code)
+		}
+		return encodeDomainError(code, details, codeFor)
 	}
 	switch {
 	case endedByContext(ctx, err):
@@ -93,7 +104,7 @@ func handlerError(ctx context.Context, log *slog.Logger, err error, codeFor func
 		return ended.Err()
 	default:
 		log.Error("handler error", "error", err)
-		return encodeError(err, codeFor)
+		return encodeError(err)
 	}
 }
 

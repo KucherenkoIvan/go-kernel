@@ -1,6 +1,9 @@
 package grpckit
 
 import (
+	"fmt"
+	"unicode/utf8"
+
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -19,36 +22,67 @@ const errorInfoDomain = "ddd"
 //	if errors.As(err, &remote) && remote.Code == "coupon_exhausted" { ... }
 type RemoteDomainError struct {
 	ddd.DomainError
-	Code   string // the domain error code, e.g. "coupon_exhausted"
-	Status *status.Status
+	Code string // the domain error code, e.g. "coupon_exhausted"
+	// Details are what the error said about itself besides the code
+	// (ddd.DomainErrorDetails on the server); nil when it said nothing.
+	Details map[string]string
+	Status  *status.Status
 }
 
 func (e *RemoteDomainError) Error() string { return e.Code }
 
+// ErrorDetails makes the details travel on with the code when this error
+// is returned to the service's own clients (ddd.DomainErrorDetails).
+func (e *RemoteDomainError) ErrorDetails() map[string]string { return e.Details }
+
 // GRPCStatus makes status.FromError / status.Code see through this error.
 func (e *RemoteDomainError) GRPCStatus() *status.Status { return e.Status }
 
-// encodeError converts a handler error into a gRPC status. A domain error
-// becomes a status with an ErrorInfo detail carrying its code (by the ddd
-// convention the code is Error(); text wrapped around it is not sent).
-// Anything else is masked as codes.Internal so internals never leak to
+// maxDetailsSize bounds a domain error's details, keys and values together.
+// They travel in the status trailer, which proxies limit to a few kilobytes
+// of headers; a status that does not fit reaches the client as a transport
+// failure, without the code.
+const maxDetailsSize = 2048
+
+// detailsProblem says why details cannot be sent, or "" when they can. A
+// protobuf string must be valid UTF-8: one that is not would fail the whole
+// status.
+func detailsProblem(details map[string]string) string {
+	size := 0
+	for k, v := range details {
+		if !utf8.ValidString(k) || !utf8.ValidString(v) {
+			return "not valid UTF-8"
+		}
+		size += len(k) + len(v)
+	}
+	if size > maxDetailsSize {
+		return fmt.Sprintf("%d bytes, over the limit of %d", size, maxDetailsSize)
+	}
+	return ""
+}
+
+// encodeDomainError is the status a domain error goes out as: an ErrorInfo
+// detail carries its code and details. By the ddd convention the code is
+// the error's Error(); text wrapped around it is not sent.
+func encodeDomainError(code string, details map[string]string, codeFor func(code string) codes.Code) error {
+	st := status.New(codeFor(code), code)
+	if detailed, dErr := st.WithDetails(&errdetails.ErrorInfo{
+		Reason:   code,
+		Domain:   errorInfoDomain,
+		Metadata: details,
+	}); dErr == nil {
+		st = detailed
+	}
+	return st.Err()
+}
+
+// encodeError converts a handler error that is no domain error into a gRPC
+// status: it is masked as codes.Internal so internals never leak to
 // clients; existing statuses pass through.
-func encodeError(err error, codeFor func(code string) codes.Code) error {
+func encodeError(err error) error {
 	if err == nil {
 		return nil
 	}
-
-	if code, ok := ddd.DomainErrorCode(err); ok {
-		st := status.New(codeFor(code), code)
-		if detailed, dErr := st.WithDetails(&errdetails.ErrorInfo{
-			Reason: code,
-			Domain: errorInfoDomain,
-		}); dErr == nil {
-			st = detailed
-		}
-		return st.Err()
-	}
-
 	if _, ok := status.FromError(err); ok {
 		return err
 	}
@@ -56,7 +90,7 @@ func encodeError(err error, codeFor func(code string) codes.Code) error {
 }
 
 // decodeError restores a RemoteDomainError from a status produced by
-// encodeError; other errors are returned as-is.
+// encodeDomainError; other errors are returned as-is.
 func decodeError(err error) error {
 	if err == nil {
 		return nil
@@ -67,7 +101,11 @@ func decodeError(err error) error {
 	}
 	for _, detail := range st.Details() {
 		if info, ok := detail.(*errdetails.ErrorInfo); ok && info.Domain == errorInfoDomain {
-			return &RemoteDomainError{Code: info.Reason, Status: st}
+			remote := &RemoteDomainError{Code: info.Reason, Status: st}
+			if len(info.Metadata) > 0 {
+				remote.Details = info.Metadata
+			}
+			return remote
 		}
 	}
 	return err

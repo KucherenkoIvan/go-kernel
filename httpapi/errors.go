@@ -3,13 +3,20 @@ package httpapi
 // ErrorResponse is the uniform error body:
 //
 //	{"error": {"code": "coupon_exhausted", "requestId": "0190..."}}
+//
+// A domain error with details (ddd.DomainErrorDetails) adds them:
+//
+//	{"error": {"code": "quota_exceeded", "details": {"limit": "10"}, "requestId": "0190..."}}
 type ErrorResponse struct {
 	Error ErrorBody `json:"error"`
 }
 
 type ErrorBody struct {
-	Code      string `json:"code"`
-	RequestID string `json:"requestId,omitempty"`
+	Code string `json:"code"`
+	// Details are what a domain error says about itself besides its code;
+	// absent for every other error.
+	Details   map[string]string `json:"details,omitempty"`
+	RequestID string            `json:"requestId,omitempty"`
 }
 
 // HTTPError is a transport-level error with an explicit status — for

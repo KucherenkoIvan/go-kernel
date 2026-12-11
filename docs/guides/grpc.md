@@ -236,7 +236,7 @@ The server interceptor maps the error a handler (or a custom interceptor) return
 
 | Handler returns | Client receives | Logged |
 |---|---|---|
-| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code; text wrapped around the error is not sent | debug |
+| ddd domain error (`ddd.IsDomainError`), also wrapped, also after the context ended | status `FailedPrecondition` (or the `WithErrorCode` mapping) + `ErrorInfo` detail with the code and the error's [details](#error-details); text wrapped around the error is not sent | debug |
 | once the RPC's own context has ended: `ctx.Err()` (possibly wrapped), or a status `Canceled`, `DeadlineExceeded` or `Unavailable` (what `Send`/`Recv` return then) | status `Canceled` or `DeadlineExceeded`, from the context | cancel: debug; deadline: warn; `Unavailable`: warn |
 | a gRPC status error (`status.Error`, also wrapped) | that status, unchanged; a wrapped one carries the wrapping text as its message | error |
 | any other error, or a panic | status `Internal` with the message `"internal error"` — internals are logged server-side, never sent | error |
@@ -257,6 +257,21 @@ if errors.As(err, &remote) && remote.Code == "coupon_exhausted" {
 	// expected business variant
 }
 ```
+
+### Error details
+
+A domain error with an `ErrorDetails()` method (see [ddd](./ddd.md#domain-errors)) has its details sent in the same `ErrorInfo`, as its metadata. The client finds them on the restored error:
+
+```go
+var remote *grpckit.RemoteDomainError
+if errors.As(err, &remote) && remote.Code == "quota_exceeded" {
+	limit := remote.Details["limit"] // "" when the server sent none
+}
+```
+
+- **`Details` is nil when the error has none.** Reading a key from it is safe.
+- **Details travel on.** `RemoteDomainError` has an `ErrorDetails()` of its own, so a use-case that returns a downstream service's domain error passes its details to this service's clients together with the code, over gRPC and HTTP alike. Wrap the error in one of your own to stop that.
+- **At most 2 KiB, valid UTF-8.** The details go in the status trailer, and a trailer a proxy refuses costs the client the whole status. Keys and values together over 2 KiB, or any that is not valid UTF-8, are left out: the client gets the code alone and the server logs `domain error details not sent` at warn with the reason.
 
 ## Custom interceptors
 
@@ -313,6 +328,8 @@ conn, _ := grpckit.Connect("passthrough:///bufnet",
 | Push stream that only watches `stream.Context()` | Also watch the service's ctx and end the stream on shutdown, or every shutdown waits out the grace period |
 | Auth (or any every-RPC concern) registered only with `WithUnaryInterceptor` | Register it with `WithStreamInterceptor` too; streams bypass the unary chain |
 | `stream.Send` from several goroutines | One sending goroutine per stream; fan in through a channel |
+| A detail packed into the code, or a second error type per variant | `ErrorDetails()` on the domain error; the client reads `remote.Details` |
+| Details that hold a document (a dump, a list of thousands of ids) | A few short facts; over 2 KiB they are not sent |
 | Interceptors passed through `WithGRPCOptions(grpc.UnaryInterceptor(...))` | `WithUnaryInterceptor` / `WithStreamInterceptor`; only those run inside the standard chain |
 | Hand-written `ServerStream` wrapper just to change `Context()` | `grpckit.StreamWithContext(ctx, ss)` |
 | Wrapping a `status.Error` with `fmt.Errorf` before returning it | Return it as is; the wrapping text becomes the client-visible message |

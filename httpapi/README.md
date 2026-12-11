@@ -4,7 +4,7 @@ JSON REST APIs on Gin with the same guarantees as `grpckit`, HTTP edition. The c
 
 - `NewRouter` — a plain `*gin.Engine` with the standard chain installed: request-id → recovery → error mapping; plain Gin from there on (groups, ecosystem middleware)
 - `Fail(c, err)` — the single failure path; the middleware maps `*HTTPError` → its status, domain errors → 400 or the `WithErrorStatus` mapping, everything else → masked 500
-- Uniform error body: `{"error":{"code":"coupon_exhausted","requestId":"..."}}`
+- Uniform error body: `{"error":{"code":"coupon_exhausted","requestId":"..."}}`; a domain error with an `ErrorDetails()` method adds `"details":{...}` next to the code
 - `BadRequest` / `Unauthorized` / `Forbidden` / `NotFound` / `NewError` — transport-level errors
 - `Run` / `Serve` — serve on a TCP address or a caller's listener until ctx cancel, then graceful shutdown bounded at 10s; header and idle timeouts set
 - `RateLimit(limiter, key)` — per-key limits from [`ratelimit`](../ratelimit/): 429 `rate_limited` + `Retry-After`; `RateLimitShadow` logs instead of rejecting; `ClientIP` as the key for anonymous traffic

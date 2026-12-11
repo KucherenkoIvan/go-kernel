@@ -294,6 +294,11 @@ type DuplicateCodeError struct {
 
 func (e *DuplicateCodeError) Error() string { return "duplicate_code" }
 
+// Optional: data the client gets next to the error's code
+func (e *DuplicateCodeError) ErrorDetails() map[string]string {
+	return map[string]string{"code": e.Code}
+}
+
 // With a cause (wrapping a low-level error)
 type PaymentFailedError struct {
 	ddd.DomainError
@@ -313,7 +318,7 @@ Callers distinguish errors with `errors.As` / `errors.Is`. Go has no union types
 func (c *Coupon) Use() error { ... }
 ```
 
-`ddd.DomainError` is an embeddable marker that separates expected business errors from everything else (transport layers map domain errors to response codes; all other errors become 500 and go to error tracking).
+`ddd.DomainError` is an embeddable marker that separates expected business errors from everything else (transport layers map domain errors to response codes; all other errors become 500 and go to error tracking). A domain error with an `ErrorDetails() map[string]string` method also has that map sent to the client next to its code, so it holds only what the client may see.
 
 ## Anti-patterns
 
