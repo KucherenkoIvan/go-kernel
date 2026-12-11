@@ -64,7 +64,7 @@ func NewLoggerWith(service string, opts Options) (*slog.Logger, error) {
 	}
 	level := opts.Level
 	if level == nil {
-		level = parseLevel(os.Getenv("LOG_LEVEL"))
+		level = envLevel(os.Getenv("LOG_LEVEL"))
 	}
 	hopts := &slog.HandlerOptions{Level: level}
 
@@ -77,15 +77,34 @@ func NewLoggerWith(service string, opts Options) (*slog.Logger, error) {
 	return slog.New(handler).With("service", service), nil
 }
 
-func parseLevel(raw string) slog.Level {
-	switch strings.ToLower(raw) {
+// ParseLevel is the level a name stands for: debug, info, warn or error, in
+// any case, spaces around it ignored. An empty name is info, the default.
+// These are the names LOG_LEVEL takes. Use it for a level that comes from a
+// flag or a config field, where a mistyped name should stop the start
+// instead of logging at info:
+//
+//	level, err := observability.ParseLevel(cfg.LogLevel)
+//	if err != nil {
+//		return err
+//	}
+//	logger, err := observability.NewLoggerWith("myservice", observability.Options{Level: level})
+func ParseLevel(name string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "debug":
-		return slog.LevelDebug
+		return slog.LevelDebug, nil
+	case "", "info":
+		return slog.LevelInfo, nil
 	case "warn":
-		return slog.LevelWarn
+		return slog.LevelWarn, nil
 	case "error":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
+		return slog.LevelError, nil
 	}
+	return slog.LevelInfo, fmt.Errorf("observability: unknown log level %q (want debug, info, warn or error)", name)
+}
+
+// envLevel is LOG_LEVEL's value read the forgiving way: an unknown name is
+// info, so a typo in the environment never keeps a service from starting.
+func envLevel(raw string) slog.Level {
+	level, _ := ParseLevel(raw)
+	return level
 }
