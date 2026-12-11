@@ -107,6 +107,14 @@ func TestEnqueueAndRelay_EndToEnd(t *testing.T) {
 	if first.Headers["x-custom"] != "v" || first.Headers[requestid.Header] != "req-outbox-1" {
 		t.Fatalf("headers lost: %+v", first.Headers)
 	}
+	// the relay stamps the enqueue time, for the consumer's lag
+	createdAt, err := time.Parse(time.RFC3339Nano, first.Headers[kafka.HeaderCreatedAt])
+	if err != nil || time.Since(createdAt) > time.Minute || time.Since(createdAt) < -time.Minute {
+		t.Fatalf("created-at header %q: err=%v", first.Headers[kafka.HeaderCreatedAt], err)
+	}
+	if producer.sent[1].Headers[kafka.HeaderCreatedAt] == "" {
+		t.Fatal("a row enqueued without headers must still carry the created-at header")
+	}
 	msg, err := kafka.Decode(kafkacontracts.ExampleOrderPlaced, first.Payload)
 	if err != nil || msg.GetOrderId() != "o-1" || msg.GetTotalCents() != 100 {
 		t.Fatalf("payload mismatch: %+v err=%v", msg, err)

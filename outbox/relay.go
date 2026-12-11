@@ -139,12 +139,13 @@ func (r *Relay) RelayOnce(ctx context.Context) (int, error) {
 }
 
 type row struct {
-	seq     int64
-	msg     kafka.RawMessage
-	headers []byte
+	seq       int64
+	msg       kafka.RawMessage
+	headers   []byte
+	createdAt time.Time
 }
 
-const fetchSerialized = `SELECT seq, topic, key, payload, headers FROM outbox ORDER BY seq LIMIT $1`
+const fetchSerialized = `SELECT seq, topic, key, payload, headers, created_at FROM outbox ORDER BY seq LIMIT $1`
 
 // fetchParallel locks a batch other relayers have not taken, then drops every
 // keyed row that has an earlier row with the same topic and key outside the
@@ -154,10 +155,10 @@ const fetchSerialized = `SELECT seq, topic, key, payload, headers FROM outbox OR
 // on a later iteration.
 const fetchParallel = `
 WITH locked AS (
-	SELECT seq, topic, key, payload, headers FROM outbox
+	SELECT seq, topic, key, payload, headers, created_at FROM outbox
 	ORDER BY seq LIMIT $1 FOR UPDATE SKIP LOCKED
 )
-SELECT seq, topic, key, payload, headers FROM locked l
+SELECT seq, topic, key, payload, headers, created_at FROM locked l
 WHERE l.key IS NULL OR NOT EXISTS (
 	SELECT 1 FROM outbox earlier
 	WHERE earlier.topic = l.topic AND earlier.key = l.key AND earlier.seq < l.seq
@@ -233,7 +234,7 @@ func scanRows(rows interface {
 	for rows.Next() {
 		var item row
 		var key *string
-		if err := rows.Scan(&item.seq, &item.msg.Topic, &key, &item.msg.Payload, &item.headers); err != nil {
+		if err := rows.Scan(&item.seq, &item.msg.Topic, &key, &item.msg.Payload, &item.headers, &item.createdAt); err != nil {
 			return nil, fmt.Errorf("scanning outbox row: %w", err)
 		}
 		if key != nil {
@@ -243,6 +244,14 @@ func scanRows(rows interface {
 			if err := json.Unmarshal(item.headers, &item.msg.Headers); err != nil {
 				return nil, fmt.Errorf("decoding headers of outbox row %d: %w", item.seq, err)
 			}
+		}
+		// the consumer measures its lag from the enqueue time, so the wait
+		// in this table counts; a header set at Enqueue wins
+		if item.msg.Headers == nil {
+			item.msg.Headers = map[string]string{}
+		}
+		if item.msg.Headers[kafka.HeaderCreatedAt] == "" {
+			item.msg.Headers[kafka.HeaderCreatedAt] = kafka.FormatCreatedAt(item.createdAt)
 		}
 		batch = append(batch, item)
 	}

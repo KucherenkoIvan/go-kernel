@@ -2,8 +2,11 @@ package kafka
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"strconv"
 	"sync"
 	"time"
 
@@ -21,6 +24,11 @@ type Meta struct {
 	Key       string
 	Headers   map[string]string
 	Timestamp time.Time
+	// CreatedAt is when the producer created the event, from the
+	// HeaderCreatedAt header: kafka.Send stamps the send time, the outbox
+	// relay stamps the time the row was enqueued, so the wait in the outbox
+	// counts. Without a readable header it equals Timestamp.
+	CreatedAt time.Time
 }
 
 // ConsumerConfig configures a consumer group.
@@ -33,9 +41,87 @@ type ConsumerConfig struct {
 	// are not lost, idempotent handlers reprocess them. Set it only for
 	// topics where history is noise (metrics, ephemeral fan-out).
 	FromLatest bool
+	// DeadLetter, when set, bounds the retries: a message whose handler
+	// keeps failing is moved to a dead-letter topic and the consumer goes
+	// on. Nil keeps the default, retry until the handler succeeds.
+	DeadLetter *DeadLetter
+	// OnHandled, when set, is called after every message a handler finished
+	// without an error, with the time from the event's creation
+	// (Meta.CreatedAt) to that moment. It is the hook for lag metrics and
+	// alerts; it runs on the consume loop, so keep it fast.
+	OnHandled func(ctx context.Context, meta Meta, lag time.Duration)
 	// Logger for handler errors. Defaults to slog.Default().
 	Logger *slog.Logger
 }
+
+// RawSender publishes serialized messages. *Producer satisfies it.
+type RawSender interface {
+	SendRaw(ctx context.Context, msgs ...RawMessage) error
+}
+
+// DeadLetter configures the dead-letter topic of a consumer.
+//
+// A message whose handler failed MaxAttempts times is published, payload and
+// key unchanged, to the source topic's name plus TopicSuffix, and its offset
+// is committed. The original headers are kept and the HeaderDeadLetter*
+// headers say where the message came from and why it was moved. A payload
+// that cannot be decoded is moved at once, without attempts.
+//
+// The move itself is never skipped: while the dead-letter topic does not
+// accept the message, the consumer retries the publish and commits nothing.
+//
+// A dead-lettered message is taken out of its key's order: the messages
+// after it are handled without it. Turn the dead-letter topic on only for
+// handlers that can live with that.
+type DeadLetter struct {
+	// Producer publishes the dead-lettered messages. Required.
+	Producer RawSender
+	// MaxAttempts is how many times the handler may fail on one message
+	// before the message is moved. Default 3.
+	MaxAttempts int
+	// TopicSuffix is appended to the source topic's name. Default ".dlq".
+	TopicSuffix string
+	// MaxInARow stops the consumer when that many messages in a row have
+	// used up their attempts: Run returns an error and the last of those
+	// messages stays in its topic, uncommitted. A row of failures means a
+	// broken dependency, not bad messages, and without the stop an outage
+	// would move the whole topic to the dead-letter topic. Messages that
+	// cannot be decoded do not count. Default 5; a negative value never
+	// stops the consumer.
+	MaxInARow int
+}
+
+// Headers the consumer adds to a dead-lettered message.
+const (
+	HeaderDeadLetterTopic     = "x-dead-letter-topic"     // source topic
+	HeaderDeadLetterPartition = "x-dead-letter-partition" // source partition
+	HeaderDeadLetterOffset    = "x-dead-letter-offset"    // source offset
+	HeaderDeadLetterGroup     = "x-dead-letter-group"     // consumer group that gave up
+	HeaderDeadLetterReason    = "x-dead-letter-reason"    // DeadLetterHandlerFailed or DeadLetterUndecodable
+	HeaderDeadLetterError     = "x-dead-letter-error"     // the last error, cut to 1024 bytes
+	HeaderDeadLetterAttempts  = "x-dead-letter-attempts"  // how many times the handler ran
+	HeaderDeadLetterAt        = "x-dead-letter-at"        // when it was moved, RFC 3339 UTC
+)
+
+// Values of HeaderDeadLetterReason.
+const (
+	DeadLetterHandlerFailed = "handler_failed"
+	DeadLetterUndecodable   = "undecodable"
+)
+
+const (
+	defaultMaxAttempts = 3
+	defaultTopicSuffix = ".dlq"
+	defaultMaxInARow   = 5
+	maxErrorHeader     = 1024
+)
+
+// undecodableError marks a payload the contract cannot decode: no retry
+// fixes it.
+type undecodableError struct{ err error }
+
+func (e *undecodableError) Error() string { return e.err.Error() }
+func (e *undecodableError) Unwrap() error { return e.err }
 
 // Consumer is a consumer group dispatching messages to per-contract
 // handlers. Wire it as an app.Adapter:
@@ -55,6 +141,19 @@ func NewConsumer(cfg ConsumerConfig) *Consumer {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.DeadLetter != nil {
+		dl := *cfg.DeadLetter // the caller's struct stays as it was
+		if dl.MaxAttempts <= 0 {
+			dl.MaxAttempts = defaultMaxAttempts
+		}
+		if dl.TopicSuffix == "" {
+			dl.TopicSuffix = defaultTopicSuffix
+		}
+		if dl.MaxInARow == 0 {
+			dl.MaxInARow = defaultMaxInARow
+		}
+		cfg.DeadLetter = &dl
+	}
 	return &Consumer{
 		cfg:      cfg,
 		handlers: map[string]func(ctx context.Context, m Meta, payload []byte) error{},
@@ -68,7 +167,8 @@ func NewConsumer(cfg ConsumerConfig) *Consumer {
 // handler returns nil. An error means "redeliver" — the consumer retries the
 // same message with backoff and does not advance past it, so handlers must
 // be idempotent. A payload that cannot be decoded is logged and skipped —
-// retrying cannot fix it.
+// retrying cannot fix it. ConsumerConfig.DeadLetter bounds the retries and
+// keeps the undecodable payloads: see DeadLetter.
 //
 // On shutdown the consumer stops at the message in hand: the offsets of the
 // messages already handled are committed, the rest of the fetched batch is
@@ -80,9 +180,7 @@ func Subscribe[T proto.Message](c *Consumer, contract Contract[T], handle func(c
 	c.handlers[contract.Topic] = func(ctx context.Context, meta Meta, payload []byte) error {
 		msg, err := Decode(contract, payload)
 		if err != nil {
-			c.cfg.Logger.Error("kafka: undecodable message skipped",
-				"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset, "error", err)
-			return nil // poison pill: retry cannot fix a bad payload
+			return &undecodableError{err: err}
 		}
 		return handle(ctx, msg, meta)
 	}
@@ -108,10 +206,16 @@ func (c *Consumer) Ping(ctx context.Context) error {
 // commitTimeout bounds one offset commit, including the last one on shutdown.
 const commitTimeout = 5 * time.Second
 
+// deadLetterTimeout bounds one publish to the dead-letter topic.
+const deadLetterTimeout = 10 * time.Second
+
+// retryBase is the delay before the first retry; a variable for tests.
+var retryBase = time.Second
+
 // retryBackoff returns the delay before the attempt-th retry (1-based),
 // capped at 30s.
 func retryBackoff(attempt int) time.Duration {
-	backoff := time.Second << min(attempt-1, 5) // 1s, 2s, 4s, 8s, 16s, 32s→30s cap
+	backoff := retryBase << min(attempt-1, 5) // 1s, 2s, 4s, 8s, 16s, 32s→30s cap
 	return min(backoff, 30*time.Second)
 }
 
@@ -119,6 +223,9 @@ func retryBackoff(attempt int) time.Duration {
 func (c *Consumer) Run(ctx context.Context) error {
 	if len(c.handlers) == 0 {
 		return fmt.Errorf("kafka: consumer %q has no subscriptions", c.cfg.GroupID)
+	}
+	if dl := c.cfg.DeadLetter; dl != nil && dl.Producer == nil {
+		return fmt.Errorf("kafka: consumer %q has a dead-letter topic without a producer", c.cfg.GroupID)
 	}
 
 	topics := make([]string, 0, len(c.handlers))
@@ -151,6 +258,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		client.Close()
 	}()
 
+	failedInARow := 0
 	for {
 		fetches := client.PollFetches(ctx)
 		if ctx.Err() != nil {
@@ -162,12 +270,24 @@ func (c *Consumer) Run(ctx context.Context) error {
 		}
 
 		var done []*kgo.Record
+		var stop error
 		fetches.EachRecord(func(record *kgo.Record) {
-			if ctx.Err() != nil {
-				return // shutting down: the rest of the fetch stays uncommitted and redelivers
+			if ctx.Err() != nil || stop != nil {
+				return // stopping: the rest of the fetch stays uncommitted and redelivers
 			}
-			if c.handleWithRetry(ctx, record) {
+			switch c.process(ctx, record, failedInARow) {
+			case handled:
 				done = append(done, record)
+				failedInARow = 0
+			case undecodable:
+				done = append(done, record)
+			case deadLettered:
+				done = append(done, record)
+				failedInARow++
+			case exhausted:
+				stop = fmt.Errorf("kafka: consumer %q stopped: %d messages in a row failed every attempt, the last at %s[%d]@%d",
+					c.cfg.GroupID, failedInARow+1, record.Topic, record.Partition, record.Offset)
+			case interrupted:
 			}
 		})
 
@@ -181,36 +301,137 @@ func (c *Consumer) Run(ctx context.Context) error {
 				c.cfg.Logger.Error("kafka: committing offsets", "error", err)
 			}
 		}
+		if stop != nil {
+			return stop
+		}
 	}
 }
 
-// handleWithRetry processes one record, retrying with backoff until it
-// succeeds or ctx is cancelled. Reports whether the offset may be committed.
-func (c *Consumer) handleWithRetry(ctx context.Context, record *kgo.Record) bool {
+// outcome is what became of one record.
+type outcome int
+
+const (
+	handled      outcome = iota // the handler succeeded: commit
+	undecodable                 // skipped or dead-lettered as undecodable: commit
+	deadLettered                // attempts used up, moved to the dead-letter topic: commit
+	exhausted                   // attempts used up and the row is full: stop the consumer
+	interrupted                 // shutting down: the offset stays uncommitted, the message redelivers
+)
+
+// process runs the handler for one record until it succeeds, the attempts
+// run out or ctx is cancelled. failedInARow counts the records before this
+// one that ended in the dead-letter topic with no success in between.
+func (c *Consumer) process(ctx context.Context, record *kgo.Record, failedInARow int) outcome {
 	meta := recordMeta(record)
 	handle := c.handlers[record.Topic]
 	if handle == nil {
-		return true // topic without handler (should not happen) — skip
+		return handled // topic without handler (should not happen) — skip
 	}
 
 	msgCtx := ctx
 	if id := meta.Headers[requestid.Header]; id != "" {
 		msgCtx = requestid.WithIncoming(ctx, id)
 	}
+	dl := c.cfg.DeadLetter
 
 	for attempt := 1; ; attempt++ {
 		err := handle(msgCtx, meta, record.Value)
 		if err == nil {
-			return true
+			c.observeHandled(msgCtx, meta)
+			return handled
 		}
+
+		var bad *undecodableError
+		if errors.As(err, &bad) {
+			if dl == nil {
+				c.cfg.Logger.Error("kafka: undecodable message skipped",
+					"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset, "error", err)
+				return undecodable // poison pill: retry cannot fix a bad payload
+			}
+			if !c.deadLetter(ctx, record, meta, DeadLetterUndecodable, 0, err) {
+				return interrupted
+			}
+			return undecodable
+		}
+
+		if dl != nil && attempt >= dl.MaxAttempts {
+			if dl.MaxInARow > 0 && failedInARow+1 >= dl.MaxInARow {
+				c.cfg.Logger.Error("kafka: handler failed, attempts used up, stopping the consumer",
+					"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset,
+					"attempt", attempt, "error", err)
+				return exhausted
+			}
+			if !c.deadLetter(ctx, record, meta, DeadLetterHandlerFailed, attempt, err) {
+				return interrupted
+			}
+			return deadLettered
+		}
+
 		c.cfg.Logger.Error("kafka: handler failed, will retry",
 			"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset,
 			"attempt", attempt, "error", err)
 
 		select {
 		case <-ctx.Done():
-			return false // shutting down — offset stays uncommitted, message redelivers
+			return interrupted
 		case <-time.After(retryBackoff(attempt)):
+		}
+	}
+}
+
+// observeHandled reports the lag of a handled message.
+func (c *Consumer) observeHandled(ctx context.Context, meta Meta) {
+	lag := time.Since(meta.CreatedAt)
+	c.cfg.Logger.Debug("kafka: message handled",
+		"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset, "lag", lag)
+	if c.cfg.OnHandled != nil {
+		c.cfg.OnHandled(ctx, meta, lag)
+	}
+}
+
+// deadLetter publishes the record to its dead-letter topic, retrying until
+// the topic accepts it. Reports false when ctx was cancelled first.
+func (c *Consumer) deadLetter(ctx context.Context, record *kgo.Record, meta Meta, reason string, attempts int, cause error) bool {
+	dl := c.cfg.DeadLetter
+	text := cause.Error()
+	if len(text) > maxErrorHeader {
+		text = text[:maxErrorHeader]
+	}
+	headers := make(map[string]string, len(meta.Headers)+8)
+	maps.Copy(headers, meta.Headers)
+	headers[HeaderDeadLetterTopic] = meta.Topic
+	headers[HeaderDeadLetterPartition] = strconv.FormatInt(int64(meta.Partition), 10)
+	headers[HeaderDeadLetterOffset] = strconv.FormatInt(meta.Offset, 10)
+	headers[HeaderDeadLetterGroup] = c.cfg.GroupID
+	headers[HeaderDeadLetterReason] = reason
+	headers[HeaderDeadLetterError] = text
+	headers[HeaderDeadLetterAttempts] = strconv.Itoa(attempts)
+	headers[HeaderDeadLetterAt] = time.Now().UTC().Format(time.RFC3339Nano)
+
+	msg := RawMessage{
+		Topic:   meta.Topic + dl.TopicSuffix,
+		Key:     meta.Key,
+		Payload: record.Value,
+		Headers: headers,
+	}
+	for try := 1; ; try++ {
+		sendCtx, cancel := context.WithTimeout(ctx, deadLetterTimeout)
+		err := dl.Producer.SendRaw(sendCtx, msg)
+		cancel()
+		if err == nil {
+			c.cfg.Logger.Error("kafka: message moved to the dead-letter topic",
+				"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset,
+				"deadLetterTopic", msg.Topic, "reason", reason, "attempts", attempts, "error", cause)
+			return true
+		}
+		c.cfg.Logger.Error("kafka: publishing to the dead-letter topic failed, will retry",
+			"topic", meta.Topic, "partition", meta.Partition, "offset", meta.Offset,
+			"deadLetterTopic", msg.Topic, "try", try, "error", err)
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(retryBackoff(try)):
 		}
 	}
 }
@@ -220,6 +441,12 @@ func recordMeta(record *kgo.Record) Meta {
 	for _, h := range record.Headers {
 		headers[h.Key] = string(h.Value)
 	}
+	createdAt := record.Timestamp
+	if raw := headers[HeaderCreatedAt]; raw != "" {
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			createdAt = t
+		}
+	}
 	return Meta{
 		Topic:     record.Topic,
 		Partition: record.Partition,
@@ -227,5 +454,6 @@ func recordMeta(record *kgo.Record) Meta {
 		Key:       string(record.Key),
 		Headers:   headers,
 		Timestamp: record.Timestamp,
+		CreatedAt: createdAt,
 	}
 }

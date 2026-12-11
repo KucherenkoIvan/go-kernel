@@ -3,12 +3,23 @@ package kafka
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/go-kernel/requestid"
 )
+
+// HeaderCreatedAt carries the time the event was created, RFC 3339 in UTC
+// with nanoseconds. Send and the outbox relay set it; the consumer reads it
+// into Meta.CreatedAt and measures the lag from it.
+const HeaderCreatedAt = "x-created-at"
+
+// FormatCreatedAt renders t the way HeaderCreatedAt carries it.
+func FormatCreatedAt(t time.Time) string {
+	return t.UTC().Format(time.RFC3339Nano)
+}
 
 // RawMessage is a serialized message — what the outbox relay works with.
 type RawMessage struct {
@@ -96,7 +107,8 @@ func WithHeader(key, value string) SendOption {
 
 // Send produces one typed message (direct, at-most-once relative to your DB
 // state — business-critical events go through the outbox instead). The
-// context's request id is propagated as a header.
+// context's request id is propagated as a header, and HeaderCreatedAt is set
+// to the current time unless WithHeader already set it.
 func Send[T proto.Message](ctx context.Context, p *Producer, c Contract[T], msg T, opts ...SendOption) error {
 	raw, err := buildRaw(ctx, c, msg, opts...)
 	if err != nil {
@@ -114,11 +126,14 @@ func buildRaw[T proto.Message](ctx context.Context, c Contract[T], msg T, opts .
 	for _, opt := range opts {
 		opt(&raw)
 	}
+	if raw.Headers == nil {
+		raw.Headers = map[string]string{}
+	}
 	if id := requestid.From(ctx); id != "" {
-		if raw.Headers == nil {
-			raw.Headers = map[string]string{}
-		}
 		raw.Headers[requestid.Header] = id
+	}
+	if raw.Headers[HeaderCreatedAt] == "" {
+		raw.Headers[HeaderCreatedAt] = FormatCreatedAt(time.Now())
 	}
 	return raw, nil
 }
