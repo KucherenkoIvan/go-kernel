@@ -5,6 +5,7 @@ In-process delivery of domain events to policies and projectors, commit-gated so
 - `Producer` — the generic event-producer port shape
 - `ChannelPublisher` — the in-process implementation: a buffered channel + dispatch loop, wired as an `app.Adapter`
 - `Handler` — a subscription (policy or projector adapter), filtered by event name
+- `WithDeadLetter(maxAttempts, onDead)` — opt-in: a failing handler is run again up to `maxAttempts` times, then the event goes to the callback; the in-process counterpart of the Kafka dead-letter topic
 - Commit-gating via `ddd.AfterCommit`: events published inside a transaction are delivered only after the commit; rollbacks produce nothing
 
 ```go

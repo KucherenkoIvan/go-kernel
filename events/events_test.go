@@ -189,3 +189,108 @@ func TestHandler_SeesThePublishersRequestID(t *testing.T) {
 		t.Fatal("handler never ran")
 	}
 }
+
+func TestWithDeadLetter_RetriesThenHandsTheEventOver(t *testing.T) {
+	rec := &recorder{}
+	dead := make(chan events.DeadLetter, 4)
+	deadRequestIDs := make(chan string, 4)
+	pub := events.NewChannelPublisher(events.WithLogger(discardLogger()),
+		events.WithDeadLetter(3, func(ctx context.Context, d events.DeadLetter) {
+			deadRequestIDs <- requestid.From(ctx)
+			dead <- d
+		}))
+
+	var mu sync.Mutex
+	runs := map[string]int{}
+	count := func(name string) int {
+		mu.Lock()
+		defer mu.Unlock()
+		runs[name]++
+		return runs[name]
+	}
+	pub.Subscribe(events.Handler{Name: "flaky", Events: []string{"Order"}, Handle: func(context.Context, ddd.DomainEvent) error {
+		if count("flaky") < 3 {
+			return errors.New("serialization conflict")
+		}
+		return nil
+	}})
+	pub.Subscribe(events.Handler{Name: "broken", Events: []string{"Order"}, Handle: func(context.Context, ddd.DomainEvent) error {
+		count("broken")
+		return errors.New("table is gone")
+	}})
+	pub.Subscribe(events.Handler{Name: "buggy", Events: []string{"Order"}, Handle: func(context.Context, ddd.DomainEvent) error {
+		count("buggy")
+		panic("nil map")
+	}})
+	pub.Subscribe(rec.handler("healthy", "Order"))
+	runPublisher(t, pub)
+
+	ctx := requestid.With(context.Background(), "req-dead-7")
+	if err := pub.Publish(ctx, ddd.NoTransaction, ddd.NewEvent("Order", 42)); err != nil {
+		t.Fatal(err)
+	}
+	rec.wait(t, 1) // the handlers after the failing ones still ran
+
+	got := map[string]events.DeadLetter{}
+	for range 2 {
+		select {
+		case d := <-dead:
+			got[d.Handler] = d
+			if id := <-deadRequestIDs; id != "req-dead-7" {
+				t.Errorf("dead-letter handler saw request id %q", id)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("dead letters so far: %v", got)
+		}
+	}
+	if d := got["broken"]; d.Attempts != 3 || d.Err == nil || d.Err.Error() != "table is gone" || d.Event.EventName() != "Order" {
+		t.Errorf("broken handler: %+v", d)
+	}
+	if d := got["buggy"]; d.Attempts != 1 || d.Err == nil {
+		t.Errorf("a panic must be dead-lettered at once, without a second run: %+v", d)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if runs["flaky"] != 3 || runs["broken"] != 3 || runs["buggy"] != 1 {
+		t.Fatalf("handler runs = %v, want flaky 3 (then success), broken 3, buggy 1", runs)
+	}
+	select {
+	case d := <-dead:
+		t.Fatalf("a handler that succeeded on a retry was dead-lettered: %+v", d)
+	default:
+	}
+}
+
+// Without the option nothing changes: one run, the error is logged.
+func TestHandlerError_IsNotRetriedByDefault(t *testing.T) {
+	runs := make(chan struct{}, 8)
+	pub := events.NewChannelPublisher(events.WithLogger(discardLogger()))
+	pub.Subscribe(events.Handler{Name: "broken", Handle: func(context.Context, ddd.DomainEvent) error {
+		runs <- struct{}{}
+		return errors.New("boom")
+	}})
+	rec := &recorder{}
+	pub.Subscribe(rec.handler("after"))
+	runPublisher(t, pub)
+
+	_ = pub.Publish(context.Background(), ddd.NoTransaction, ddd.NewEvent("E", 1))
+	rec.wait(t, 1)
+	if len(runs) != 1 {
+		t.Fatalf("the failing handler ran %d times, want 1", len(runs))
+	}
+}
+
+func TestWithDeadLetter_PanicInTheCallbackDoesNotStopThePublisher(t *testing.T) {
+	pub := events.NewChannelPublisher(events.WithLogger(discardLogger()),
+		events.WithDeadLetter(1, func(context.Context, events.DeadLetter) { panic("callback bug") }))
+	pub.Subscribe(events.Handler{Name: "broken", Handle: func(context.Context, ddd.DomainEvent) error {
+		return errors.New("boom")
+	}})
+	rec := &recorder{}
+	pub.Subscribe(rec.handler("after"))
+	runPublisher(t, pub)
+
+	_ = pub.Publish(context.Background(), ddd.NoTransaction, ddd.NewEvent("E1", 1), ddd.NewEvent("E2", 2))
+	rec.wait(t, 2)
+}

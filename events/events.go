@@ -15,6 +15,7 @@ package events
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"runtime/debug"
 	"slices"
@@ -38,7 +39,8 @@ type Handler struct {
 	// Events filters by event name; empty means all events.
 	Events []string
 	// Handle processes one event. Errors are logged, not retried —
-	// handlers that need retries manage them internally.
+	// handlers that need retries manage them internally, or the publisher
+	// is built WithDeadLetter.
 	Handle func(ctx context.Context, event ddd.DomainEvent) error
 }
 
@@ -55,10 +57,24 @@ const defaultBuffer = 1024
 //	// features subscribe their policies/projectors, then:
 //	app.Adapter{Name: "events", Run: pub.Run, Close: pub.Close}
 type ChannelPublisher struct {
-	logger   *slog.Logger
-	ch       chan queued
-	handlers []Handler
-	closed   atomic.Bool
+	logger      *slog.Logger
+	ch          chan queued
+	handlers    []Handler
+	closed      atomic.Bool
+	maxAttempts int // 1 without WithDeadLetter
+	onDead      func(ctx context.Context, dead DeadLetter)
+}
+
+// DeadLetter is an event one handler gave up on.
+type DeadLetter struct {
+	// Handler is the Name of the handler that failed. The other handlers of
+	// the event are not affected.
+	Handler string
+	Event   ddd.DomainEvent
+	// Err is the last error, or the panic.
+	Err error
+	// Attempts is how many times the handler ran.
+	Attempts int
 }
 
 // queued is an event waiting for the dispatch loop, with the request id of
@@ -92,10 +108,32 @@ func WithBuffer(n int) Option {
 	return func(p *ChannelPublisher) { p.ch = make(chan queued, n) }
 }
 
+// WithDeadLetter is the in-process counterpart of a dead-letter topic. A
+// handler that returns an error is run again, up to maxAttempts times in
+// all, and an event that still fails is handed to onDead, which decides
+// where it goes: a table, a log, the outbox. A handler that panics is not
+// run again.
+//
+// The retries follow each other without a pause, since a pause would stall
+// the dispatch loop and, when the buffer is full, the publishing request.
+// They cover the failures that pass by themselves, such as a serialization
+// conflict; an outage outlasts them and its events end in onDead. onDead
+// runs on the dispatch loop: keep it fast.
+//
+// Delivery stays in memory: events queued when the process dies are lost
+// with or without this option.
+func WithDeadLetter(maxAttempts int, onDead func(ctx context.Context, dead DeadLetter)) Option {
+	return func(p *ChannelPublisher) {
+		p.maxAttempts = max(1, maxAttempts)
+		p.onDead = onDead
+	}
+}
+
 func NewChannelPublisher(opts ...Option) *ChannelPublisher {
 	p := &ChannelPublisher{
-		logger: slog.Default(),
-		ch:     make(chan queued, defaultBuffer),
+		logger:      slog.Default(),
+		ch:          make(chan queued, defaultBuffer),
+		maxAttempts: 1,
 	}
 	for _, opt := range opts {
 		opt(p)
@@ -175,15 +213,48 @@ func (p *ChannelPublisher) dispatch(ctx context.Context, e ddd.DomainEvent) {
 }
 
 func (p *ChannelPublisher) dispatchOne(ctx context.Context, h Handler, e ddd.DomainEvent) {
+	for attempt := 1; ; attempt++ {
+		panicked, err := p.handle(ctx, h, e)
+		if err == nil {
+			return
+		}
+		if !panicked && attempt < p.maxAttempts {
+			p.logger.Warn("event handler failed, will retry",
+				"handler", h.Name, "event", e.EventName(), "attempt", attempt, "error", err)
+			continue
+		}
+		if !panicked { // the panic is logged where it is caught, with its stack
+			p.logger.Error("event handler failed",
+				"handler", h.Name, "event", e.EventName(), "error", err)
+		}
+		p.dead(ctx, DeadLetter{Handler: h.Name, Event: e, Err: err, Attempts: attempt})
+		return
+	}
+}
+
+// handle runs the handler once, turning a panic into an error.
+func (p *ChannelPublisher) handle(ctx context.Context, h Handler, e ddd.DomainEvent) (panicked bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			p.logger.Error("panic in event handler",
 				"handler", h.Name, "event", e.EventName(),
 				"panic", r, "stack", string(debug.Stack()))
+			panicked, err = true, fmt.Errorf("panic in event handler: %v", r)
 		}
 	}()
-	if err := h.Handle(ctx, e); err != nil {
-		p.logger.Error("event handler failed",
-			"handler", h.Name, "event", e.EventName(), "error", err)
+	return false, h.Handle(ctx, e)
+}
+
+func (p *ChannelPublisher) dead(ctx context.Context, dead DeadLetter) {
+	if p.onDead == nil {
+		return
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			p.logger.Error("panic in dead-letter handler",
+				"handler", dead.Handler, "event", dead.Event.EventName(),
+				"panic", r, "stack", string(debug.Stack()))
+		}
+	}()
+	p.onDead(ctx, dead)
 }
