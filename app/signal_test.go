@@ -68,6 +68,14 @@ func TestSignalHelper(t *testing.T) {
 				return nil
 			}},
 		)
+	case "long-delay":
+		err = app.RunWith(context.Background(), app.Options{
+			Logger:        logger,
+			OnShutdown:    func() { fmt.Println("draining") },
+			ShutdownDelay: time.Hour,
+		},
+			app.Adapter{Name: "worker", Run: running},
+		)
 	default:
 		t.Fatalf("unknown helper mode %q", mode)
 	}
@@ -194,6 +202,20 @@ func TestRun_SecondSignalKillsHungClose(t *testing.T) {
 			assertKilledBy(t, h.wait(t), sig, h.stderr.String())
 		})
 	}
+}
+
+// The delay is part of the shutdown: the first signal starts it, the second
+// one must not have to wait it out.
+func TestRun_SecondSignalKillsDuringShutdownDelay(t *testing.T) {
+	skipIfIgnored(t, syscall.SIGTERM)
+	h := startHelper(t, "long-delay")
+	h.waitFor(t, "running")
+
+	h.signal(t, syscall.SIGTERM)
+	h.waitFor(t, "draining") // OnShutdown ran, the delay has begun
+
+	h.signal(t, syscall.SIGTERM)
+	assertKilledBy(t, h.wait(t), syscall.SIGTERM, h.stderr.String())
 }
 
 func TestRun_FailureShutdownReleasesSignals(t *testing.T) {

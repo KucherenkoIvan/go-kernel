@@ -6,6 +6,8 @@ Self-diagnosing health checks: every infra adapter registers a named check, and 
 - `NewChecker(checks...)` + `Handler()` — `/healthz`: checks run in parallel with a timeout; 200 (listing **every** check with its positive status) or 503 with details
 - `Liveness()` — `/livez`: always 200, "the process is up"
 - `RegisterGRPC(srv)` — the standard gRPC health service, reflecting the aggregate
+- `Watch(ctx, WatchConfig)` — optional adapter: runs the checks on a timer, probes answer from the last round, every status change is logged once
+- `Drain()` — readiness off for shutdown (503 `shutting_down`, gRPC `NOT_SERVING`) while `/livez` stays 200; pair it with `app.Options{OnShutdown, ShutdownDelay}`
 
 ```go
 checker := health.NewChecker(

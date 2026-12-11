@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,5 +141,100 @@ func TestRunWith_NilLoggerIsDefault(t *testing.T) {
 	}
 	if !strings.Contains(defaultOut.String(), "adapter stopped") {
 		t.Fatalf("nil Logger must log through slog.Default(), got:\n%s", defaultOut.String())
+	}
+}
+
+// The shutdown order: OnShutdown first, then the adapters keep serving for
+// ShutdownDelay, then they are told to stop.
+func TestRunWith_ShutdownDelayKeepsAdaptersRunningAfterOnShutdown(t *testing.T) {
+	const delay = 150 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+
+	var onShutdownAt, stoppedAt time.Time
+	var servedAfterShutdown atomic.Bool
+	notified := make(chan struct{})
+
+	started := make(chan struct{})
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	err := app.RunWith(ctx, app.Options{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnShutdown:    func() { onShutdownAt = time.Now(); close(notified) },
+		ShutdownDelay: delay,
+	},
+		app.Adapter{Name: "server", Run: func(ctx context.Context) error {
+			close(started)
+			<-notified
+			servedAfterShutdown.Store(ctx.Err() == nil) // still serving right after OnShutdown
+			<-ctx.Done()
+			stoppedAt = time.Now()
+			return nil
+		}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !servedAfterShutdown.Load() {
+		t.Fatal("the adapter was stopped before the delay began")
+	}
+	if got := stoppedAt.Sub(onShutdownAt); got < delay {
+		t.Fatalf("the adapter was stopped %s after OnShutdown, want at least %s", got, delay)
+	}
+}
+
+// An adapter failure stops the others at once: there is nobody left to
+// drain, so neither the hook nor the delay applies.
+func TestRunWith_AdapterFailureSkipsOnShutdownAndDelay(t *testing.T) {
+	var called atomic.Bool
+	begin := time.Now()
+	err := app.RunWith(context.Background(), app.Options{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnShutdown:    func() { called.Store(true) },
+		ShutdownDelay: time.Minute,
+	},
+		app.Adapter{Name: "worker", Run: func(ctx context.Context) error { <-ctx.Done(); return nil }},
+		app.Adapter{Name: "failing", Run: func(context.Context) error { return errors.New("boom") }},
+	)
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+	if called.Load() {
+		t.Fatal("OnShutdown was called for an adapter failure")
+	}
+	if took := time.Since(begin); took > 10*time.Second {
+		t.Fatalf("shutdown took %s: the delay must not apply", took)
+	}
+}
+
+// An adapter that fails during the delay ends the delay.
+func TestRunWith_AdapterFailureDuringDelayEndsIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	notified := make(chan struct{})
+	started := make(chan struct{})
+	go func() {
+		<-started
+		cancel()
+	}()
+
+	begin := time.Now()
+	err := app.RunWith(ctx, app.Options{
+		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		OnShutdown:    func() { close(notified) },
+		ShutdownDelay: time.Minute,
+	},
+		app.Adapter{Name: "failing", Run: func(context.Context) error {
+			close(started)
+			<-notified
+			return errors.New("boom")
+		}},
+	)
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v", err)
+	}
+	if took := time.Since(begin); took > 10*time.Second {
+		t.Fatalf("shutdown took %s: a failure during the delay must end it", took)
 	}
 }

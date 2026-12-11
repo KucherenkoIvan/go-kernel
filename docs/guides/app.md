@@ -31,7 +31,7 @@ err := app.Run(ctx, adapters...)
 ```
 
 1. All `Run`s start **concurrently**.
-2. The shared context is cancelled by SIGINT/SIGTERM, by the parent ctx, or by the first `Run` returning an error — everything then shuts down. Kernel `Run` functions (`httpapi.Run`, `grpckit.Run`/`Serve`, `ChannelPublisher.Run`, `Relay.Run`, `Consumer.Run`) finish in-flight work and return nil on cancellation.
+2. The shared context is cancelled by SIGINT/SIGTERM, by the parent ctx (both after the optional [shutdown delay](#shutdown-delay)), or by the first `Run` returning an error — everything then shuts down. Kernel `Run` functions (`httpapi.Run`, `grpckit.Run`/`Serve`, `ChannelPublisher.Run`, `Relay.Run`, `Consumer.Run`) finish in-flight work and return nil on cancellation.
 3. After **all** `Run`s have returned, `Close` runs in **reverse registration order**, with a 15s total budget.
 4. The returned error joins run and close failures; nil means a clean shutdown.
 
@@ -47,6 +47,19 @@ Two consequences of using the default action:
 
 - If the program has its own `signal.Notify` (or `signal.NotifyContext`) for SIGINT/SIGTERM, later signals go to that handler instead of killing the process — the program owns them then.
 - A process started with SIGINT ignored (a background job of a non-interactive shell) goes back to ignoring it once released; SIGTERM still force-quits.
+
+## Shutdown delay
+
+A service behind a load balancer should stop receiving traffic before it stops serving it. `Options.OnShutdown` and `Options.ShutdownDelay` put a step in front of the shutdown:
+
+```go
+err := app.RunWith(ctx, app.Options{
+	OnShutdown:    checker.Drain,    // health.Checker: readiness off
+	ShutdownDelay: 15 * time.Second, // adapters keep running meanwhile
+}, adapters...)
+```
+
+A signal or the parent ctx begins the shutdown. `OnShutdown` is called once, the adapters keep running for `ShutdownDelay`, and only then is their context cancelled. An adapter failure skips both: the other adapters are stopping already. A failure during the delay ends the delay. The second signal kills the process during the delay too. The whole sequence is in [health: readiness during shutdown](./health.md#readiness-during-shutdown).
 
 ## Logger
 
@@ -86,3 +99,4 @@ Adapters are plain functions, so lifecycle logic is unit-testable — see [`app/
 | Ignoring the returned error | It carries both run and close failures — log and exit non-zero |
 | Extra `signal.Notify` in main "to be safe" around `app.Run` | `app.Run` owns SIGINT/SIGTERM; a second handler swallows the force-quit signal |
 | `slog.SetDefault` only to route `app`'s lines to a custom logger | `app.RunWith(ctx, app.Options{Logger: logger}, ...)` |
+| `time.Sleep` at the top of a server's `Run` shutdown path to wait for the load balancer | `Options.OnShutdown` + `Options.ShutdownDelay`: one delay for all adapters, and the second signal still works |

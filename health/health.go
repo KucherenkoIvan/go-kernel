@@ -6,11 +6,17 @@
 // process is up (a failing dependency must NOT make the orchestrator restart
 // pods — that fixes nothing), while /healthz runs the deep checks and is the
 // one to wire as the readiness probe.
+//
+// By default the checks run on every probe. Checker.Watch runs them on a
+// timer instead and the probes read the last result; Checker.Drain turns
+// readiness off for a shutdown while liveness stays up.
 package health
 
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"maps"
 	"net/http"
 	"sync"
 	"time"
@@ -30,11 +36,13 @@ const checkTimeout = 5 * time.Second
 const (
 	StatusOK       = "ok"
 	StatusDegraded = "degraded"
+	// StatusShuttingDown is reported after Drain, whatever the checks say.
+	StatusShuttingDown = "shutting_down"
 )
 
 // Report is the aggregate diagnosis.
 type Report struct {
-	Status string                 `json:"status"` // "ok" | "degraded"
+	Status string                 `json:"status"` // "ok" | "degraded" | "shutting_down"
 	Checks map[string]CheckResult `json:"checks"`
 }
 
@@ -46,6 +54,10 @@ type CheckResult struct {
 // Checker runs the registered checks in parallel with a per-check timeout.
 type Checker struct {
 	checks []Check
+
+	mu       sync.RWMutex
+	watched  *Report // the last round of a running Watch; nil without one
+	draining bool
 }
 
 func NewChecker(checks ...Check) *Checker {
@@ -82,13 +94,118 @@ func (c *Checker) Run(ctx context.Context) Report {
 	return report
 }
 
+// Current is what the probes answer with. After Drain it reports
+// StatusShuttingDown without running anything. While Watch is running it
+// returns the last round's report. Otherwise it runs the checks, as Run does.
+func (c *Checker) Current(ctx context.Context) Report {
+	c.mu.RLock()
+	watched, draining := c.watched, c.draining
+	c.mu.RUnlock()
+
+	if draining {
+		report := Report{Status: StatusShuttingDown, Checks: map[string]CheckResult{}}
+		if watched != nil {
+			report.Checks = maps.Clone(watched.Checks)
+		}
+		return report
+	}
+	if watched != nil {
+		return Report{Status: watched.Status, Checks: maps.Clone(watched.Checks)}
+	}
+	return c.Run(ctx)
+}
+
+// Drain turns readiness off for good: from now on the probes report
+// StatusShuttingDown (HTTP 503, gRPC NOT_SERVING), and Liveness still
+// answers 200. Call it when shutdown begins, before the listeners close, so
+// the load balancer stops sending traffic while the service can still
+// answer: app.Options{OnShutdown: checker.Drain, ShutdownDelay: ...}.
+func (c *Checker) Drain() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.draining = true
+}
+
+// WatchConfig configures Watch.
+type WatchConfig struct {
+	// Interval between rounds. Default 10s.
+	Interval time.Duration
+	// Logger receives one line when a check goes down and one when it
+	// recovers. Defaults to slog.Default().
+	Logger *slog.Logger
+}
+
+// Watch runs the checks every Interval until ctx is cancelled, and makes the
+// probes answer from the last round instead of running the checks
+// themselves. A probe then costs nothing and returns at once even when a
+// dependency hangs, a burst of probe requests cannot load the dependencies,
+// and every change of a check's status is logged once. A dependency that
+// fails is reported at most Interval plus the check timeout later.
+//
+// Blocks; always returns nil. Until the first round ends, and after Watch
+// returns, the probes run the checks themselves. Wire it as an app.Adapter:
+//
+//	app.Adapter{Name: "health", Run: func(ctx context.Context) error {
+//		return checker.Watch(ctx, health.WatchConfig{})
+//	}}
+func (c *Checker) Watch(ctx context.Context, cfg WatchConfig) error {
+	if cfg.Interval <= 0 {
+		cfg.Interval = 10 * time.Second
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	defer func() {
+		c.mu.Lock()
+		c.watched = nil
+		c.mu.Unlock()
+	}()
+
+	ticker := time.NewTicker(cfg.Interval)
+	defer ticker.Stop()
+	var previous map[string]CheckResult
+	for {
+		report := c.Run(ctx)
+		if ctx.Err() != nil {
+			return nil // a round cut short by the shutdown would report every check down
+		}
+		logChanges(cfg.Logger, previous, report.Checks)
+		previous = report.Checks
+
+		c.mu.Lock()
+		c.watched = &report
+		c.mu.Unlock()
+
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// logChanges logs the checks whose status differs from the previous round;
+// on the first round, the ones that are down.
+func logChanges(logger *slog.Logger, previous, current map[string]CheckResult) {
+	for name, result := range current {
+		before, known := previous[name]
+		switch {
+		case result.Status != StatusOK && (!known || before.Status == StatusOK):
+			logger.Warn("health: check went down", "check", name, "error", result.Error)
+		case result.Status == StatusOK && known && before.Status != StatusOK:
+			logger.Info("health: check recovered", "check", name)
+		}
+	}
+}
+
 // Handler serves the detailed diagnosis: 200 when all checks pass,
-// 503 + the same JSON report when degraded. Wire it as the readiness probe.
+// 503 + the same JSON report when degraded or shutting down. Wire it as the
+// readiness probe.
 //
 //	r.GET("/healthz", gin.WrapH(checker.Handler()))
 func (c *Checker) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		report := c.Run(r.Context())
+		report := c.Current(r.Context())
 		status := http.StatusOK
 		if report.Status != StatusOK {
 			status = http.StatusServiceUnavailable
@@ -99,8 +216,8 @@ func (c *Checker) Handler() http.Handler {
 	})
 }
 
-// Liveness always answers 200 — "the process is up". Wire it as the
-// liveness probe.
+// Liveness always answers 200 — "the process is up", also after Drain. Wire
+// it as the liveness probe.
 //
 //	r.GET("/livez", gin.WrapH(health.Liveness()))
 func Liveness() http.Handler {

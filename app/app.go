@@ -38,6 +38,18 @@ type Options struct {
 	// Logger receives the lifecycle lines (adapter started/stopped/closed,
 	// the shutdown signal); nil is slog.Default().
 	Logger *slog.Logger
+	// OnShutdown is called once when a signal or ctx begins the shutdown,
+	// before the adapters are told to stop. It is the place to turn
+	// readiness off: health.Checker.Drain. It is not called when an adapter
+	// failure begins the shutdown, since the adapters are stopping already.
+	OnShutdown func()
+	// ShutdownDelay keeps the adapters running for that long after
+	// OnShutdown. A load balancer needs the time to see the failing
+	// readiness probe and stop sending traffic; without it the listeners
+	// close while requests are still on their way. Set it a little above
+	// the probe period times its failure threshold. Zero stops the adapters
+	// at once. A second signal during the delay kills the process.
+	ShutdownDelay time.Duration
 }
 
 // Run starts all adapters and blocks until SIGINT/SIGTERM, ctx cancellation,
@@ -74,21 +86,38 @@ func RunWith(ctx context.Context, opts Options, adapters ...Adapter) error {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
 
-	ctx, cancel := context.WithCancel(ctx)
+	// The adapters do not stop with ctx directly: a shutdown by ctx goes
+	// through the same OnShutdown and ShutdownDelay as one by a signal.
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 
-	g, gctx := errgroup.WithContext(ctx)
-	// shutdown begun by ctx or an adapter failure releases the handler too
+	g, gctx := errgroup.WithContext(runCtx)
+	// shutdown begun by an adapter failure releases the handler too
 	releaseOnShutdown := context.AfterFunc(gctx, func() { signal.Stop(sigs) })
 	defer releaseOnShutdown()
+	watcherDone := make(chan struct{})
 	go func() {
+		defer close(watcherDone)
 		select {
 		case sig := <-sigs:
 			signal.Stop(sigs)
 			logger.Info("shutting down; signal again to force quit", "signal", sig.String())
-			cancel()
+		case <-ctx.Done():
+			signal.Stop(sigs)
 		case <-gctx.Done():
+			return
 		}
+		if opts.OnShutdown != nil {
+			opts.OnShutdown()
+		}
+		if opts.ShutdownDelay > 0 {
+			logger.Info("adapters keep running until the delay passes", "delay", opts.ShutdownDelay.String())
+			select {
+			case <-time.After(opts.ShutdownDelay):
+			case <-gctx.Done(): // an adapter failed meanwhile
+			}
+		}
+		cancel()
 	}()
 
 	for _, a := range adapters {
@@ -106,6 +135,8 @@ func RunWith(ctx context.Context, opts Options, adapters ...Adapter) error {
 	}
 	runErr := g.Wait()
 	signal.Stop(sigs) // released before any Close, whatever ended the Run phase
+	cancel()
+	<-watcherDone // OnShutdown never runs next to a Close
 
 	closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), closeTimeout)
 	defer cancelClose()

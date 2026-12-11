@@ -68,3 +68,4 @@ The single-binary variant swaps step 3: `sqlite.MustOpen` + `cache.NewInMemory()
 2. **Migrations before features** — a feature must never see a stale schema.
 3. **Adapter registration is dependency order** (db → events → servers); reverse-order `Close` then drains the publisher *after* in-flight requests finish publishing and closes the pool last.
 4. **One health check per infra dependency** — every kernel client exposes `Ping`; forgetting one is a silent blind spot on `/healthz`.
+5. **Behind a load balancer, readiness goes off before the listeners close**: `app.RunWith` with `OnShutdown: checker.Drain` and a `ShutdownDelay` (see [health](./health.md#readiness-during-shutdown)).
