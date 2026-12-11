@@ -53,12 +53,67 @@ func (h *OrderPlacedHandler) Handle(ctx context.Context, msg *eventsexamplev1.Or
 
 ### Offset semantics (at-least-once)
 
-The offset is committed **only after the handler returns nil**. Returning an error means "redeliver": the consumer retries the same message with exponential backoff (1s → 30s cap) and does not advance past it — so handlers MUST be idempotent, and a poison message blocks its partition (by design; a DLQ is future work). Two consequences:
+The offset is committed **only after the handler returns nil**. Returning an error means "redeliver": the consumer retries the same message with exponential backoff (1s → 30s cap) and does not advance past it, so handlers MUST be idempotent. By default the retries never end, and a message that keeps failing blocks its partition. The [dead-letter topic](#dead-letter-topic) bounds them.
 
-On shutdown the consumer stops at the message in hand. It commits the offsets of the messages it already handled and leaves the rest of the fetched batch for the next start, so a deploy does not redo finished work. One consumer handles all its topics in one loop, so a message that keeps failing holds back every topic of that consumer until it succeeds.
+On shutdown the consumer stops at the message in hand. It commits the offsets of the messages it already handled and leaves the rest of the fetched batch for the next start, so a deploy does not redo finished work. One consumer handles all its topics in one loop, so a message that keeps failing holds back every topic of that consumer until it succeeds or is dead-lettered.
 
-- Do not swallow errors if you want the retry — return them.
-- A payload that cannot be *decoded* is logged and skipped: retrying cannot fix a bad payload.
+- Do not swallow errors if you want the retry. Return them.
+- A payload that cannot be *decoded* is logged and skipped, since retrying cannot fix a bad payload. With a dead-letter topic it is moved there instead of being dropped.
+
+### Dead-letter topic
+
+Opt in per consumer:
+
+```go
+consumer := kafka.NewConsumer(kafka.ConsumerConfig{
+	Brokers: cfg.KafkaBrokers,
+	GroupID: "myservice",
+	DeadLetter: &kafka.DeadLetter{
+		Producer:    producer, // *kafka.Producer
+		MaxAttempts: 3,        // handler runs per message, default 3
+		MaxInARow:   5,        // stop the consumer after that many failed messages in a row, default 5
+	},
+})
+```
+
+| What happens | Result |
+|---|---|
+| The handler failed `MaxAttempts` times on one message | The message is published to `<topic>.dlq` (`TopicSuffix`), then its offset is committed |
+| The payload cannot be decoded | Moved at once, without attempts |
+| The dead-letter topic does not accept the message | The consumer retries the publish and commits nothing. A message is never dropped |
+| `MaxInARow` messages of one topic in a row used up their attempts | `Run` returns an error and the service shuts down. The last of those messages stays in its topic, uncommitted |
+
+The dead-lettered message keeps its payload, key and headers, so the source contract decodes it: `kafka.NewContract[*eventsexamplev1.OrderPlacedEvent](contract.Topic + ".dlq")`. The consumer adds these headers:
+
+| Header | Value |
+|---|---|
+| `x-dead-letter-topic`, `x-dead-letter-partition`, `x-dead-letter-offset` | Where the message came from |
+| `x-dead-letter-group` | The consumer group that gave up |
+| `x-dead-letter-reason` | `handler_failed` or `undecodable` |
+| `x-dead-letter-error` | The last error, cut to 1024 bytes |
+| `x-dead-letter-attempts` | How many times the handler ran |
+| `x-dead-letter-at` | When the message was moved, RFC 3339 UTC |
+
+Two things to know before turning it on:
+
+- **Order.** A dead-lettered message is taken out of its key's order, and the messages after it are handled without it. Keep the default for handlers that need every message of a key.
+- **Outages.** A database that is down fails every message. `MaxInARow` is the guard: the consumer stops after a few failed messages in a row instead of moving the whole topic. The count is kept per topic, a handler success resets it, and undecodable payloads do not count. With the default of 5, an outage moves at most 4 messages of a topic before the consumer stops. The count starts again when the service starts, so each restart during an outage can move 4 more: the restarts need a backoff, which an orchestrator's crash loop has.
+
+### Lag
+
+Every message carries the `x-created-at` header (`kafka.HeaderCreatedAt`): `kafka.Send` stamps the send time, and the outbox relay stamps the time the row was enqueued, so the wait in the outbox counts. The consumer reads it into `Meta.CreatedAt` and falls back to the record timestamp when the header is missing.
+
+`ConsumerConfig.OnHandled` receives the time from creation to the end of a successful handler, for every message. It is the place to feed a metric or to log slow deliveries:
+
+```go
+OnHandled: func(ctx context.Context, meta kafka.Meta, lag time.Duration) {
+	if lag > time.Minute {
+		logger.WarnContext(ctx, "event applied late", "topic", meta.Topic, "lag", lag)
+	}
+},
+```
+
+The consumer also logs the lag of each handled message at debug level. A new consumer group reading a topic from the start sees the age of the old events as lag.
 
 ### Starting offset for a new consumer group
 
@@ -108,6 +163,9 @@ Integration tests run against a real broker, self-provisioned via testcontainers
 |-------------|---------------|
 | Business-critical events via direct `Send` | Outbox — atomic with the business transaction |
 | Handler swallows the error and returns nil | Return the error — that is the retry mechanism |
+| A dead-letter topic on a handler that needs every message of a key | Keep the default (retry until success), or make the handler tolerate a gap |
+| `MaxInARow: -1` to stop the restarts during an outage | The stop is what keeps an outage from emptying the topic into the dead-letter topic |
+| A dead-letter topic nobody reads | Alert on it and replay it: subscribe to `<topic>.dlq` with the same contract |
 | Non-idempotent handlers | At-least-once delivery makes duplicates a fact of life |
 | Publishing domain objects | Map to the protobuf contract in the adapter |
 | Topic strings inline at call sites | One contract value in `contracts/kafkacontracts/` |

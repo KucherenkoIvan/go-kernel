@@ -21,7 +21,7 @@ type grpcHealth struct {
 
 func (h *grpcHealth) Check(ctx context.Context, _ *grpc_health_v1.HealthCheckRequest) (*grpc_health_v1.HealthCheckResponse, error) {
 	status := grpc_health_v1.HealthCheckResponse_SERVING
-	if h.checker.Run(ctx).Status != StatusOK {
+	if h.checker.Current(ctx).Status != StatusOK {
 		status = grpc_health_v1.HealthCheckResponse_NOT_SERVING
 	}
 	return &grpc_health_v1.HealthCheckResponse{Status: status}, nil

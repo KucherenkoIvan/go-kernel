@@ -31,6 +31,13 @@ func NewRedis(ctx context.Context, url string) (*Redis, error) {
 	return &Redis{client: client}, nil
 }
 
+// Client returns the underlying go-redis client, for the packages that need
+// commands the Store port does not carry: ratelimit.NewRedis runs its script
+// on it. The client is shared: Close closes it for them too.
+func (r *Redis) Client() *redis.Client {
+	return r.client
+}
+
 // Ping verifies connectivity — for health checks.
 func (r *Redis) Ping(ctx context.Context) error {
 	return r.client.Ping(ctx).Err()

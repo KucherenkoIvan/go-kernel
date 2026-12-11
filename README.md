@@ -35,15 +35,16 @@ Each guide links its package's readme; each package readme links back.
 
 - [ddd](docs/guides/ddd.md) — the base building blocks: aggregates' event recorder, typed events, the transaction port/token, determinism ports, domain-error marker (+ `dddtest` fakes)
 - [service runtime](docs/guides/service-runtime.md) — how `main.go` composes; the assembly view of the four below
-  - [app](docs/guides/app.md) — lifecycle: concurrent adapters, shutdown on signal or first failure (a second signal force-quits), reverse-order cleanup
+  - [app](docs/guides/app.md) — lifecycle: concurrent adapters, shutdown on signal or first failure (a second signal force-quits), optional delay before the stop, reverse-order cleanup
   - [config](docs/guides/config.md) — typed env config with `.env`/`.env.local`, defaults, required-field validation, flags bound from the same struct
   - [observability](docs/guides/observability.md) — the service logger (slog, env-configured or with an explicit writer/level/format); metrics/tracing land here later
-  - [health](docs/guides/health.md) — self-diagnosing checks: deep `/healthz` with per-dependency details, dumb `/livez`, gRPC aggregate
+  - [health](docs/guides/health.md) — self-diagnosing checks: deep `/healthz` with per-dependency details, dumb `/livez`, gRPC aggregate; optional background checks and readiness off during shutdown
 - [postgres](docs/guides/postgres.md) — pgx pool as the TxManager: token/`Resolve`, `AfterCommit` hooks, migration runner
 - [sqlite](docs/guides/sqlite.md) — the embedded twin for single-binary deployments (modernc, no cgo/container)
 - [cache](docs/guides/cache.md) — the caching port; Redis and in-memory stores, cached-Reader pattern
+- [ratelimit](docs/guides/ratelimit.md) — token-bucket limits per key, in memory or in Redis with an in-memory fallback; HTTP middleware with a shadow mode
 - [events](docs/guides/events.md) — commit-gated in-process event delivery to policies/projectors (`ChannelPublisher`)
-- [kafka](docs/guides/kafka.md) — contract-first messaging on franz-go: `Contract[T]`, typed produce/consume, at-least-once semantics
+- [kafka](docs/guides/kafka.md) — contract-first messaging on franz-go: `Contract[T]`, typed produce/consume, at-least-once semantics, opt-in dead-letter topic, lag of handled messages
 - [outbox](docs/guides/outbox.md) — the transactional outbox: enqueue atomic with the business tx, relay modes, monitoring
 - [grpc](docs/guides/grpc.md) — `grpckit` servers/clients with the standard interceptor chain + buf-managed `contracts/`
 - [http](docs/guides/http.md) — `httpapi` JSON REST on Gin: uniform error contract, the `gin.Context` containment rule

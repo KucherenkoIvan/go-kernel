@@ -7,6 +7,7 @@ JSON REST APIs on Gin with the same guarantees as `grpckit`, HTTP edition. The c
 - Uniform error body: `{"error":{"code":"coupon_exhausted","requestId":"..."}}`
 - `BadRequest` / `Unauthorized` / `Forbidden` / `NotFound` / `NewError` — transport-level errors
 - `Run` / `Serve` — serve on a TCP address or a caller's listener until ctx cancel, then graceful shutdown bounded at 10s; header and idle timeouts set
+- `RateLimit(limiter, key)` — per-key limits from [`ratelimit`](../ratelimit/): 429 `rate_limited` + `Retry-After`; `RateLimitShadow` logs instead of rejecting; `ClientIP` as the key for anonymous traffic
 - Unknown routes answer `404 not_found` in the same body; no proxy is trusted for `c.ClientIP()` until `r.SetTrustedProxies` names one
 
 ```go

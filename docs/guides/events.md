@@ -69,10 +69,37 @@ The handler adapter type-switches/asserts to the concrete event type — the Go 
 ## Semantics, stated plainly
 
 - **At-most-once, in-memory.** Events die with the process; there is no retry queue. Correct for same-service reactions (projections can be rebuilt, policies re-triggered); anything that must survive a crash belongs to the outbox.
-- **Handler errors are logged, not retried.** A handler that needs retries owns them.
+- **Handler errors are logged, not retried.** A handler that needs retries owns them, or the publisher is built with [`WithDeadLetter`](#failed-handlers-withdeadletter).
 - **A panicking or failing handler never affects other handlers** or the publisher itself.
+- **Shutdown does not cut a handler short.** The handlers' context is not cancelled when the service stops: the event in hand is handled to the end, and `Close` delivers the ones still queued.
 - **Full buffer → inline dispatch** (never blocking the publisher): under extreme backlog, delivery degrades to synchronous rather than deadlocking shutdown. Inline handlers run on the publishing goroutine, ahead of the events still queued and at the same time as the dispatch loop, so a handler must not assume event order or single-threaded calls.
 - **Handlers see the publisher's request id.** A queued event carries the request id of the request that published it, and the handler's context has it, so one id follows the request into its policies and projectors.
+
+## Failed handlers: `WithDeadLetter`
+
+The in-process counterpart of the Kafka consumer's [dead-letter topic](./kafka.md#dead-letter-topic). There is no topic to park an event in, so the publisher hands it to a callback and the service decides where it goes:
+
+```go
+pub := events.NewChannelPublisher(
+	events.WithLogger(logger),
+	events.WithDeadLetter(3, func(ctx context.Context, dead events.DeadLetter) {
+		// a table, a log line an alert watches, the outbox
+		logger.ErrorContext(ctx, "event dropped by a handler",
+			"handler", dead.Handler, "event", dead.Event.EventName(),
+			"attempts", dead.Attempts, "error", dead.Err)
+	}),
+)
+```
+
+| | Kafka dead-letter topic | `WithDeadLetter` |
+|---|---|---|
+| Attempts | `MaxAttempts`, with backoff between them | The first argument, without a pause |
+| Where the message goes | `<topic>.dlq` | The callback |
+| Scope | The message, for the whole consumer | One handler; the event's other handlers are not affected |
+| Survives a crash | Yes | No: events still in memory are lost either way |
+| A panic | The process dies, the message redelivers | Recovered, handed to the callback at once, no second run |
+
+The retries follow each other at once. A pause would stall the dispatch loop, and with a full buffer it would stall the request that publishes. So they cover the failures that pass by themselves, such as a serialization conflict. An outage outlasts them, and its events end in the callback. The callback runs where the handlers run: on the dispatch loop, and on a publishing goroutine when the buffer is full. Keep it fast and safe to call concurrently.
 
 ## Anti-patterns
 
@@ -82,3 +109,5 @@ The handler adapter type-switches/asserts to the concrete event type — the Go 
 | Business-critical, must-not-be-lost reactions on the channel publisher | At-most-once, dies with the process | Transactional outbox |
 | Publisher registered after the servers in `app.Run` | Shutdown drains before requests stop publishing — events lost | Register `events` before the servers |
 | Handler doing long, retryable work inline | Blocks the dispatch loop | Keep handlers fast; enqueue heavy work |
+| `WithDeadLetter` as a durability guarantee | The event is in memory until a handler or the callback has it | Transactional outbox for what must not be lost |
+| A dead-letter callback that only logs at debug level | The event is gone and nobody knows | Store it, or log where an alert looks |

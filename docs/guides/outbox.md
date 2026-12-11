@@ -114,6 +114,8 @@ One limit remains, in both modes. `seq` is assigned when a row is inserted, not 
 
 `relay.PendingStats(ctx)` returns the queue depth and the age of the oldest pending row. A growing age means the relay is down or falling behind — the natural alert, and easy to expose as a health check or metric.
 
+The relay adds the row's `created_at` to every message as the `x-created-at` header. The consumer measures its lag from that time, so the number covers the wait in the outbox as well as the trip through Kafka. See [lag](./kafka.md#lag).
+
 ## 3. Direct Kafka vs Outbox vs ChannelPublisher
 
 | | Outbox | Direct Kafka | events.ChannelPublisher |
