@@ -3,7 +3,7 @@
 The caching port with two conformance-tested stores. Caching is an adapter concern — the canonical use is a cached Reader decorating the persistent one; application and domain code never see a cache.
 
 - `Store` — get/set (TTL), has, delete-with-count, mget/mset, TTL inspect/update; values are opaque `[]byte`
-- `Redis` — production store on go-redis v9 (`NewRedis`, `Ping` for health, `Close`)
+- `Redis` — production store on go-redis v9 (`NewRedis`, `Ping` for health, `Close`; `Client()` hands the go-redis client to `ratelimit.NewRedis`)
 - `InMemory` — the test fake *and* the real store for single-binary deployments
 - `GetJSON[T]` / `SetJSON[T]` — typed access on top of any store
 

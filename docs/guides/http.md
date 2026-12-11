@@ -107,6 +107,15 @@ Every request runs with an id in `c.Request.Context()` — taken from the `x-req
 
 Standard Gin composition — see the [middleware & auth guide](./middleware-auth.md) for the full pattern across both transports.
 
+## Rate limiting
+
+`httpapi.RateLimit(limiter, key)` rejects the requests over a per-key limit with 429 `rate_limited` and a `Retry-After` header; `httpapi.RateLimitShadow(logger)` logs them instead. The limiter comes from [`ratelimit`](./ratelimit.md), in memory or in Redis:
+
+```go
+limiter := ratelimit.NewInMemory(ratelimit.Per(100, time.Minute))
+api := r.Group("/api", httpapi.RateLimit(limiter, httpapi.ClientIP))
+```
+
 ## Server-rendered HTML
 
 For an HTML UI on the same router (Go templates + htmx, error *pages* coexisting with the JSON contract), see the [web UI guide](./webui.md).
