@@ -63,6 +63,10 @@ func DomainErrorCode(err error) (code string, ok bool) {
 // part of the method's contract like the code is: put there only what the
 // client may read. The details are those of the same error DomainErrorCode
 // takes the code from. The map returned is a copy.
+//
+// The method must have exactly this signature and be in the method set of
+// the value returned as the error: one that returns a named map type, or
+// has a pointer receiver on an error returned by value, is not found.
 func DomainErrorDetails(err error) map[string]string {
 	domainErr, ok := domainErrorIn(err)
 	if !ok {

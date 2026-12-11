@@ -3,6 +3,7 @@ package observability_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -171,13 +172,13 @@ func TestNewLoggerWith_ZeroOptionsIsNewLogger(t *testing.T) {
 
 func TestParseLevel(t *testing.T) {
 	for name, want := range map[string]slog.Level{
-		"debug":   slog.LevelDebug,
-		"info":    slog.LevelInfo,
-		"warn":    slog.LevelWarn,
-		"error":   slog.LevelError,
-		"":        slog.LevelInfo,
-		"WARN":    slog.LevelWarn,
-		" Debug ": slog.LevelDebug,
+		"debug": slog.LevelDebug,
+		"info":  slog.LevelInfo,
+		"warn":  slog.LevelWarn,
+		"error": slog.LevelError,
+		"":      slog.LevelInfo,
+		"WARN":  slog.LevelWarn,
+		"Debug": slog.LevelDebug,
 	} {
 		got, err := observability.ParseLevel(name)
 		if err != nil || got != want {
@@ -185,10 +186,13 @@ func TestParseLevel(t *testing.T) {
 		}
 	}
 
-	for _, name := range []string{"warning", "verbose", "info+2", "1", "debug,info"} {
-		_, err := observability.ParseLevel(name)
-		if err == nil || !strings.Contains(err.Error(), `"`+name+`"`) {
+	for _, name := range []string{"warning", "verbose", "info+2", "1", "debug,info", " debug", "error\n"} {
+		level, err := observability.ParseLevel(name)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", name)) {
 			t.Errorf("ParseLevel(%q) error = %v, want one that names it", name, err)
+		}
+		if level != slog.LevelInfo {
+			t.Errorf("ParseLevel(%q) level = %v, want info next to the error", name, level)
 		}
 	}
 }
@@ -198,10 +202,11 @@ func TestParseLevel(t *testing.T) {
 func TestNewLogger_LogLevelFromTheEnvironment(t *testing.T) {
 	for value, wantDebug := range map[string]bool{
 		"debug":   true,
-		" DEBUG ": true,
+		"DEBUG":   true,
 		"info":    false,
 		"":        false,
 		"verbose": false,
+		" debug":  false, // as before ParseLevel existed
 	} {
 		t.Setenv("LOG_LEVEL", value)
 		var out bytes.Buffer

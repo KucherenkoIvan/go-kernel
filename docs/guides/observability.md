@@ -33,8 +33,12 @@ type Options struct {
 ```
 
 ```go
+lvl, err := observability.ParseLevel(cfg.LogLevel) // a name from the daemon's own config
+if err != nil {
+	return err
+}
 var level slog.LevelVar
-level.Set(cfg.LogLevel) // a slog.Level from the daemon's own config
+level.Set(lvl)
 
 logger, err := observability.NewLoggerWith("mydaemon", observability.Options{
 	Writer: io.MultiWriter(os.Stderr, recentLines), // recentLines: any io.Writer the caller owns
@@ -52,15 +56,7 @@ slog.SetDefault(logger)
 - **`Format` is checked; the environment is not.** An unknown `Options.Format` is an error (it came from the caller's config and should fail the start); an unknown `LOG_FORMAT` or `LOG_LEVEL` keeps falling back to json/info, as before.
 - The kernel brings no sinks: a ring buffer, a file, a socket are the caller's `io.Writer`. slog's handlers serialize the writes of one logger and the loggers derived from it with `With`, so the writer needs locking of its own only if something else writes to it too.
 
-`observability.ParseLevel(name)` turns a level from a flag or a config field into a `slog.Level`. It takes the names `LOG_LEVEL` takes (`debug`, `info`, `warn`, `error`, in any case, an empty name is `info`) and returns an error for any other name, so a mistyped level stops the start instead of logging at info:
-
-```go
-level, err := observability.ParseLevel(cfg.LogLevel)
-if err != nil {
-	return err
-}
-logger, err := observability.NewLoggerWith("myservice", observability.Options{Level: level})
-```
+`observability.ParseLevel(name)`, used above, turns a level from a flag or a config field into a `slog.Level`. It takes the names `LOG_LEVEL` takes (`debug`, `info`, `warn`, `error`, in any case, an empty name is `info`) and returns an error for any other name, so a mistyped level stops the start instead of logging at info. An explicit level, also the info an empty name gives, means `LOG_LEVEL` is not read.
 
 `LOG_LEVEL` itself stays forgiving: an unknown name there still means info. `slog.Level` also parses itself (`encoding.TextUnmarshaler`), with offsets such as `"warn+2"` that `ParseLevel` refuses.
 

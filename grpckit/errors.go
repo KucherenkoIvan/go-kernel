@@ -7,6 +7,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/KucherenkoIvan/go-kernel/ddd"
 )
@@ -25,55 +26,69 @@ type RemoteDomainError struct {
 	Code string // the domain error code, e.g. "coupon_exhausted"
 	// Details are what the error said about itself besides the code
 	// (ddd.DomainErrorDetails on the server); nil when it said nothing.
+	// The server wrote them for this caller: when the error is returned to
+	// this service's own clients the code travels on and the details do
+	// not.
 	Details map[string]string
 	Status  *status.Status
 }
 
 func (e *RemoteDomainError) Error() string { return e.Code }
 
-// ErrorDetails makes the details travel on with the code when this error
-// is returned to the service's own clients (ddd.DomainErrorDetails).
-func (e *RemoteDomainError) ErrorDetails() map[string]string { return e.Details }
-
 // GRPCStatus makes status.FromError / status.Code see through this error.
 func (e *RemoteDomainError) GRPCStatus() *status.Status { return e.Status }
 
-// maxDetailsSize bounds a domain error's details, keys and values together.
-// They travel in the status trailer, which proxies limit to a few kilobytes
-// of headers; a status that does not fit reaches the client as a transport
-// failure, without the code.
-const maxDetailsSize = 2048
+// maxStatusSize bounds the encoded status of a domain error that has
+// details. The status travels base64-encoded in a trailer, and a peer or a
+// proxy that limits headers to 8 KiB refuses a larger one: the client then
+// gets a transport failure without the code.
+const maxStatusSize = 4096
 
-// detailsProblem says why details cannot be sent, or "" when they can. A
-// protobuf string must be valid UTF-8: one that is not would fail the whole
-// status.
-func detailsProblem(details map[string]string) string {
-	size := 0
+// domainStatus is the status a domain error goes out as: an ErrorInfo
+// detail carries its code and details. By the ddd convention the code is
+// the error's Error(); text wrapped around it is not sent.
+//
+// Details that cannot be sent are left out and detailsProblem says why. A
+// codeErr means not even the code could be encoded (it is not valid UTF-8):
+// the client gets a plain status and cannot tell it is a domain error.
+func domainStatus(code string, details map[string]string, grpcCode codes.Code) (st *status.Status, detailsProblem string, codeErr error) {
+	plain := status.New(grpcCode, code)
+	withInfo := func(metadata map[string]string) (*status.Status, error) {
+		return plain.WithDetails(&errdetails.ErrorInfo{
+			Reason:   code,
+			Domain:   errorInfoDomain,
+			Metadata: metadata,
+		})
+	}
+
+	if len(details) > 0 {
+		full, err := withInfo(details)
+		switch {
+		case err != nil:
+			detailsProblem = unsendable(details, err)
+		case proto.Size(full.Proto()) > maxStatusSize:
+			detailsProblem = fmt.Sprintf("the status is %d bytes with them, over the limit of %d", proto.Size(full.Proto()), maxStatusSize)
+		default:
+			return full, "", nil
+		}
+	}
+
+	coded, err := withInfo(nil)
+	if err != nil {
+		return plain, detailsProblem, err
+	}
+	return coded, detailsProblem, nil
+}
+
+// unsendable says why details failed to encode. A protobuf string must be
+// valid UTF-8, which is the one way a map of strings can fail.
+func unsendable(details map[string]string, err error) string {
 	for k, v := range details {
 		if !utf8.ValidString(k) || !utf8.ValidString(v) {
 			return "not valid UTF-8"
 		}
-		size += len(k) + len(v)
 	}
-	if size > maxDetailsSize {
-		return fmt.Sprintf("%d bytes, over the limit of %d", size, maxDetailsSize)
-	}
-	return ""
-}
-
-// encodeDomainError is the status a domain error goes out as: an ErrorInfo
-// detail carries its code and details. By the ddd convention the code is
-// the error's Error(); text wrapped around it is not sent.
-func encodeDomainError(code string, details map[string]string, codeFor func(code string) codes.Code) error {
-	st := status.New(codeFor(code), code)
-	if detailed, dErr := st.WithDetails(&errdetails.ErrorInfo{
-		Reason:   code,
-		Domain:   errorInfoDomain,
-		Metadata: details,
-	}); dErr == nil {
-		st = detailed
-	}
-	return st.Err()
+	return err.Error()
 }
 
 // encodeError converts a handler error that is no domain error into a gRPC
@@ -90,7 +105,7 @@ func encodeError(err error) error {
 }
 
 // decodeError restores a RemoteDomainError from a status produced by
-// encodeDomainError; other errors are returned as-is.
+// domainStatus; other errors are returned as-is.
 func decodeError(err error) error {
 	if err == nil {
 		return nil

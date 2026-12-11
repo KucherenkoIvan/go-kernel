@@ -96,9 +96,6 @@ func TestEcho_DomainErrorDetailsCrossTheWire(t *testing.T) {
 	if len(remote.Details) != 2 || remote.Details["limit"] != "10" || remote.Details["unit"] != "requests" {
 		t.Errorf("details = %v, want limit=10 unit=requests", remote.Details)
 	}
-	if got := ddd.DomainErrorDetails(err); got["limit"] != "10" {
-		t.Errorf("ddd.DomainErrorDetails on the client = %v, want the server's details", got)
-	}
 	if text := status.Convert(err).Message(); text != "quota_exceeded" {
 		t.Errorf("status message = %q: the wrapping text or the details leaked into it", text)
 	}
@@ -153,14 +150,28 @@ func TestEcho_DetailsThatCannotBeSentAreLeftOut(t *testing.T) {
 	}
 }
 
-// A domain error another service answered with keeps its details when the
-// handler returns it to this service's own client.
-func TestEcho_DownstreamDetailsTravelOn(t *testing.T) {
-	client, _ := setupDetails(t)
+// A domain error another service answered with was written for this
+// service. Returned to this service's own client, its code travels on and
+// its details stay here.
+func TestEcho_DownstreamDetailsStopAtTheCaller(t *testing.T) {
+	client, logs := setupDetails(t)
 
 	_, err := client.Echo(context.Background(), &examplev1.EchoRequest{Message: "downstream"})
 	remote := remoteError(t, err)
-	if remote.Code != "invoice_overdue" || len(remote.Details) != 1 || remote.Details["invoice"] != "inv-7" {
-		t.Errorf("got %q %v, want invoice_overdue with invoice=inv-7", remote.Code, remote.Details)
+	if remote.Code != "invoice_overdue" {
+		t.Errorf("code = %q, want invoice_overdue", remote.Code)
+	}
+	if remote.Details != nil {
+		t.Errorf("details = %v: the downstream service's details went to this service's client", remote.Details)
+	}
+	if strings.Contains(logs.String(), "inv-7") {
+		t.Errorf("the downstream details are in this service's log as sent:\n%s", logs.String())
+	}
+}
+
+func TestRemoteDomainError_HasNoDetailsForTransports(t *testing.T) {
+	remote := &grpckit.RemoteDomainError{Code: "invoice_overdue", Details: map[string]string{"invoice": "inv-7"}}
+	if got := ddd.DomainErrorDetails(fmt.Errorf("asking billing: %w", remote)); got != nil {
+		t.Errorf("ddd.DomainErrorDetails = %v, want nil", got)
 	}
 }

@@ -73,18 +73,20 @@ func handlerError(ctx context.Context, log *slog.Logger, err error, codeFor func
 	}
 	if code, ok := ddd.DomainErrorCode(err); ok {
 		details := ddd.DomainErrorDetails(err)
-		if problem := detailsProblem(details); problem != "" {
-			// The client still branches on the code; the details are
-			// the server's bug to fix.
-			log.Warn("domain error details not sent", "code", code, "reason", problem)
-			details = nil
-		}
-		if details != nil {
+		st, detailsProblem, codeErr := domainStatus(code, details, codeFor(code))
+		switch {
+		case codeErr != nil:
+			// The service's bug: the client cannot branch on this error.
+			log.Warn("domain error sent as a plain status", "code", code, "error", codeErr)
+		case detailsProblem != "":
+			// The client still branches on the code.
+			log.Warn("domain error details not sent", "code", code, "reason", detailsProblem)
+		case details != nil:
 			log.Debug("domain error", "code", code, "details", details)
-		} else {
+		default:
 			log.Debug("domain error", "code", code)
 		}
-		return encodeDomainError(code, details, codeFor)
+		return st.Err()
 	}
 	switch {
 	case endedByContext(ctx, err):

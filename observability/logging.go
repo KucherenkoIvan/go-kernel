@@ -78,10 +78,10 @@ func NewLoggerWith(service string, opts Options) (*slog.Logger, error) {
 }
 
 // ParseLevel is the level a name stands for: debug, info, warn or error, in
-// any case, spaces around it ignored. An empty name is info, the default.
-// These are the names LOG_LEVEL takes. Use it for a level that comes from a
-// flag or a config field, where a mistyped name should stop the start
-// instead of logging at info:
+// any case. An empty name is info, the default. Any other name is an error,
+// returned with info as the level. These are the names LOG_LEVEL takes. Use
+// it for a level that comes from a flag or a config field, where a mistyped
+// name should stop the start instead of logging at info:
 //
 //	level, err := observability.ParseLevel(cfg.LogLevel)
 //	if err != nil {
@@ -89,7 +89,7 @@ func NewLoggerWith(service string, opts Options) (*slog.Logger, error) {
 //	}
 //	logger, err := observability.NewLoggerWith("myservice", observability.Options{Level: level})
 func ParseLevel(name string) (slog.Level, error) {
-	switch strings.ToLower(strings.TrimSpace(name)) {
+	switch strings.ToLower(name) {
 	case "debug":
 		return slog.LevelDebug, nil
 	case "", "info":

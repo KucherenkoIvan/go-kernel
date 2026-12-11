@@ -92,7 +92,7 @@ Every error response has one shape:
 |---|---|
 | `*httpapi.HTTPError` (`BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, `NewError`) | its status + code |
 | ddd domain error (`ddd.IsDomainError`), also wrapped | 400 (or the `WithErrorStatus` mapping) + the domain code, without the wrapping text, + its details if it has any |
-| anything else, or a panic | 500 `"internal_error"` — details logged server-side, never sent |
+| anything else, or a panic | 500 `"internal_error"` — the error is logged server-side, never sent |
 
 Two properties worth knowing:
 
@@ -105,7 +105,9 @@ A domain error with an `ErrorDetails()` method (see [ddd](./ddd.md#domain-errors
 {"error": {"code": "quota_exceeded", "details": {"limit": "10"}, "requestId": "0190..."}}
 ```
 
-The key is absent for an error without details and for every error that is not a domain error. Details are sent as the error returned them, so they hold only what the client may see. A domain error received from a downstream gRPC call keeps its details here too.
+The key is absent for an error without details and for every error that is not a domain error. Details are sent as the error returned them, so they hold only what the client may see. A domain error received from a downstream gRPC call answers with its code alone: its details were written for this service and stop here.
+
+HTTP sets no size limit, gRPC does (a status over 4 KiB goes out without details). Keep details to a few short facts and both transports carry them.
 
 ## Request id
 

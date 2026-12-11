@@ -66,7 +66,7 @@ func recoveryMiddleware(logger *slog.Logger) gin.HandlerFunc {
 //  1. *HTTPError            → its status and code
 //  2. ddd domain error      → 400 (or the WithErrorStatus mapping), code = its Error(),
 //     without any text wrapped around it, plus its details if it has any
-//  3. anything else         → 500 "internal_error", details logged, never sent
+//  3. anything else         → 500 "internal_error", the error logged, never sent
 func errorMiddleware(logger *slog.Logger, statusFor func(code string) int) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Next()

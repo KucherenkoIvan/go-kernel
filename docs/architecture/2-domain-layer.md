@@ -296,7 +296,7 @@ func (e *DuplicateCodeError) Error() string { return "duplicate_code" }
 
 // Optional: data the client gets next to the error's code
 func (e *DuplicateCodeError) ErrorDetails() map[string]string {
-	return map[string]string{"code": e.Code}
+	return map[string]string{"couponCode": e.Code}
 }
 
 // With a cause (wrapping a low-level error)
