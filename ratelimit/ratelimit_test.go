@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -115,13 +116,54 @@ func TestPer(t *testing.T) {
 	}
 }
 
-func TestNew_PanicsOnAnEmptyLimit(t *testing.T) {
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a zero limit must not make a limiter that denies or allows everything")
+// A limit that would deny or allow everything is a wiring mistake, such as
+// Per(100, cfg.Window) with the window unset.
+func TestNew_PanicsOnALimitThatCannotWork(t *testing.T) {
+	for name, limit := range map[string]ratelimit.Limit{
+		"zero":            {},
+		"zero period":     ratelimit.Per(100, 0),
+		"negative rate":   {Rate: -1, Burst: 1},
+		"no burst":        {Rate: 1},
+		"not a number":    {Rate: math.NaN(), Burst: 1},
+		"negative period": ratelimit.Per(100, -time.Second),
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatalf("NewInMemory accepted %+v", limit)
+				}
+			}()
+			ratelimit.NewInMemory(limit)
+		})
+	}
+}
+
+func TestInMemory_ExtremeLimitsStayFinite(t *testing.T) {
+	ctx := context.Background()
+
+	// a rate close to zero: the durations saturate instead of overflowing
+	slow := ratelimit.NewInMemory(ratelimit.Limit{Rate: 1e-10, Burst: 1})
+	if ok, _ := slow.Allow(ctx, "k"); !ok {
+		t.Fatal("first call denied")
+	}
+	for range 3 {
+		ok, retryAfter := slow.Allow(ctx, "k")
+		if ok || retryAfter <= 0 {
+			t.Fatalf("ok=%v retryAfter=%s, want denied with a positive wait", ok, retryAfter)
 		}
-	}()
-	ratelimit.NewInMemory(ratelimit.Limit{})
+	}
+
+	// a denied call never comes with a zero wait, however little is missing
+	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	fast := ratelimit.NewInMemory(ratelimit.Limit{Rate: 3, Burst: 1})
+	fast.SetClock(func() time.Time { return now })
+	fast.Allow(ctx, "k")
+	for range 1000 {
+		now = now.Add(333333333 * time.Nanosecond) // a hair under one token
+		if ok, retryAfter := fast.Allow(ctx, "k"); !ok && retryAfter <= 0 {
+			t.Fatalf("denied with retryAfter = %s", retryAfter)
+		}
+	}
 }
 
 func TestInMemory_RefillsOverTimeAndForgetsIdleKeys(t *testing.T) {

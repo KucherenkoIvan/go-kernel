@@ -81,13 +81,18 @@ type DeadLetter struct {
 	MaxAttempts int
 	// TopicSuffix is appended to the source topic's name. Default ".dlq".
 	TopicSuffix string
-	// MaxInARow stops the consumer when that many messages in a row have
-	// used up their attempts: Run returns an error and the last of those
-	// messages stays in its topic, uncommitted. A row of failures means a
-	// broken dependency, not bad messages, and without the stop an outage
-	// would move the whole topic to the dead-letter topic. Messages that
-	// cannot be decoded do not count. Default 5; a negative value never
-	// stops the consumer.
+	// MaxInARow stops the consumer when that many messages of one topic in
+	// a row have used up their attempts: Run returns an error and the last
+	// of those messages stays in its topic, uncommitted. A row of failures
+	// means a broken dependency, not bad messages, and without the stop an
+	// outage would move the whole topic to the dead-letter topic. The count
+	// is kept per topic, so a healthy topic does not hide a broken one, and
+	// messages that cannot be decoded do not count. Default 5; a negative
+	// value never stops the consumer.
+	//
+	// The count starts again with every Run. A service that is restarted
+	// during an outage moves up to MaxInARow-1 messages per start, so the
+	// restarts need a backoff, as an orchestrator's crash loop has.
 	MaxInARow int
 }
 
@@ -258,7 +263,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		client.Close()
 	}()
 
-	failedInARow := 0
+	failedInARow := map[string]int{} // per topic
 	for {
 		fetches := client.PollFetches(ctx)
 		if ctx.Err() != nil {
@@ -275,18 +280,18 @@ func (c *Consumer) Run(ctx context.Context) error {
 			if ctx.Err() != nil || stop != nil {
 				return // stopping: the rest of the fetch stays uncommitted and redelivers
 			}
-			switch c.process(ctx, record, failedInARow) {
+			switch c.process(ctx, record, failedInARow[record.Topic]) {
 			case handled:
 				done = append(done, record)
-				failedInARow = 0
+				failedInARow[record.Topic] = 0
 			case undecodable:
 				done = append(done, record)
 			case deadLettered:
 				done = append(done, record)
-				failedInARow++
+				failedInARow[record.Topic]++
 			case exhausted:
 				stop = fmt.Errorf("kafka: consumer %q stopped: %d messages in a row failed every attempt, the last at %s[%d]@%d",
-					c.cfg.GroupID, failedInARow+1, record.Topic, record.Partition, record.Offset)
+					c.cfg.GroupID, failedInARow[record.Topic]+1, record.Topic, record.Partition, record.Offset)
 			case interrupted:
 			}
 		})
@@ -319,8 +324,9 @@ const (
 )
 
 // process runs the handler for one record until it succeeds, the attempts
-// run out or ctx is cancelled. failedInARow counts the records before this
-// one that ended in the dead-letter topic with no success in between.
+// run out or ctx is cancelled. failedInARow counts the records of this topic
+// before this one that ended in the dead-letter topic with no success in
+// between.
 func (c *Consumer) process(ctx context.Context, record *kgo.Record, failedInARow int) outcome {
 	meta := recordMeta(record)
 	handle := c.handlers[record.Topic]
@@ -339,6 +345,10 @@ func (c *Consumer) process(ctx context.Context, record *kgo.Record, failedInARow
 		if err == nil {
 			c.observeHandled(msgCtx, meta)
 			return handled
+		}
+
+		if ctx.Err() != nil {
+			return interrupted // a failure during shutdown says nothing about the message
 		}
 
 		var bad *undecodableError

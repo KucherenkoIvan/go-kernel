@@ -30,8 +30,12 @@ type Check struct {
 	Check func(ctx context.Context) error
 }
 
-// checkTimeout bounds each individual check.
-const checkTimeout = 5 * time.Second
+// checkTimeout bounds each individual check; a variable for tests.
+var checkTimeout = 5 * time.Second
+
+// overdueCheck is the entry Watch adds to the report while a round has not
+// finished long after the check timeout.
+const overdueCheck = "health-watch"
 
 const (
 	StatusOK       = "ok"
@@ -142,6 +146,11 @@ type WatchConfig struct {
 // and every change of a check's status is logged once. A dependency that
 // fails is reported at most Interval plus the check timeout later.
 //
+// A check that ignores its context and never returns would freeze the last
+// round's answer. Watch notices a round that is not done after twice the
+// check timeout: until that round ends the report is degraded and carries a
+// "health-watch" entry that says so.
+//
 // Blocks; always returns nil. Until the first round ends, and after Watch
 // returns, the probes run the checks themselves. Wire it as an app.Adapter:
 //
@@ -155,26 +164,19 @@ func (c *Checker) Watch(ctx context.Context, cfg WatchConfig) error {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	defer func() {
-		c.mu.Lock()
-		c.watched = nil
-		c.mu.Unlock()
-	}()
+	defer c.setWatched(nil)
 
 	ticker := time.NewTicker(cfg.Interval)
 	defer ticker.Stop()
 	var previous map[string]CheckResult
 	for {
-		report := c.Run(ctx)
-		if ctx.Err() != nil {
+		report, ok := c.round(ctx, cfg.Logger, previous)
+		if !ok {
 			return nil // a round cut short by the shutdown would report every check down
 		}
 		logChanges(cfg.Logger, previous, report.Checks)
 		previous = report.Checks
-
-		c.mu.Lock()
-		c.watched = &report
-		c.mu.Unlock()
+		c.setWatched(&report)
 
 		select {
 		case <-ctx.Done():
@@ -182,6 +184,40 @@ func (c *Checker) Watch(ctx context.Context, cfg WatchConfig) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+// round runs the checks once. While they are overdue it publishes a degraded
+// report built from the previous round. Reports false when ctx was cancelled
+// before the round ended.
+func (c *Checker) round(ctx context.Context, logger *slog.Logger, previous map[string]CheckResult) (Report, bool) {
+	result := make(chan Report, 1)
+	go func() { result <- c.Run(ctx) }()
+
+	overdue := time.NewTimer(2 * checkTimeout)
+	defer overdue.Stop()
+	for {
+		select {
+		case report := <-result:
+			return report, ctx.Err() == nil
+		case <-ctx.Done():
+			return Report{}, false
+		case <-overdue.C:
+			text := "the checks did not finish within " + (2 * checkTimeout).String() + ": one of them ignores its context"
+			logger.Error("health: " + text)
+			stale := Report{Status: StatusDegraded, Checks: maps.Clone(previous)}
+			if stale.Checks == nil {
+				stale.Checks = map[string]CheckResult{}
+			}
+			stale.Checks[overdueCheck] = CheckResult{Status: "down", Error: text}
+			c.setWatched(&stale)
+		}
+	}
+}
+
+func (c *Checker) setWatched(report *Report) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.watched = report
 }
 
 // logChanges logs the checks whose status differs from the previous round;

@@ -32,7 +32,7 @@ store, err := cache.NewRedis(ctx, cfg.RedisURL)
 limiter := ratelimit.NewRedis(store.Client(), ratelimit.Per(100, time.Minute))
 ```
 
-Both satisfy `ratelimit.Limiter`, so the choice is a composition-root concern. Idle buckets clean themselves up: the in-memory limiter drops a bucket once it has refilled, and a Redis bucket expires at the same point.
+Both satisfy `ratelimit.Limiter`, so the choice is a composition-root concern. The Redis limiter needs Redis 5 or later. Idle buckets clean themselves up: the in-memory limiter drops a bucket once it has refilled, and a Redis bucket expires at the same point.
 
 Two limiters with different limits on one Redis need different key prefixes, or they share buckets: `ratelimit.WithPrefix("login:")`.
 
@@ -115,4 +115,4 @@ The limiter is infrastructure. A use-case reaches it through a port of its own, 
 | One limiter instance for two different limits on Redis | Both limits take tokens from the same buckets | One limiter per limit, each with its own `WithPrefix` |
 | Turning a new limit on in production at once | The first sign of a wrong number is users cut off | `RateLimitShadow` first |
 | Failing open on a Redis error by hand | The limit disappears exactly during incidents | `ratelimit.Redis` already falls back to memory |
-| The key built from unbounded user input, such as a raw header | Each new value is a new bucket: no limit, growing memory | Keys from identity or address |
+| The key built from unbounded user input, such as a raw header or a submitted username | Each new value is a new bucket: no limit, and the in-memory limiter keeps every bucket until it refills, with nothing bounding their number | Keys from identity or address; for attempts against a target, limit by address first |

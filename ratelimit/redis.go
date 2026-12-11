@@ -11,7 +11,8 @@ import (
 
 // Redis keeps the buckets in Redis, so all replicas of a service count
 // against one limit. One Allow is one script call: the read, the refill and
-// the take happen atomically on the server, by the server's clock.
+// the take happen atomically on the server, by the server's clock. The
+// script reads the clock before it writes, which needs Redis 5 or later.
 //
 // While Redis does not answer, Allow limits in memory instead, per process:
 // a Redis outage neither opens the gate nor closes it. After a failed call
@@ -86,8 +87,9 @@ func NewRedis(client redis.Scripter, limit Limit, opts ...RedisOption) *Redis {
 
 // takeToken is the whole decision in one atomic call. The bucket is a hash
 // of the token count and the time it was computed at; it expires once it
-// would be full again. Fractions travel as strings: a Lua number returned to
-// Redis is cut to an integer.
+// would be full again (ARGV[3], milliseconds, which also caps the wait).
+// Fractions are stored with all their digits: a rounded count would lose
+// the small refills of a slow rate under frequent calls.
 var takeToken = redis.NewScript(`
 local rate = tonumber(ARGV[1])
 local burst = tonumber(ARGV[2])
@@ -109,11 +111,11 @@ if tokens >= 1 then
   tokens = tokens - 1
   allowed = 1
 else
-  retry_ms = math.ceil((1 - tokens) / rate * 1000)
+  retry_ms = math.max(1, math.min(tonumber(ARGV[3]), math.ceil((1 - tokens) / rate * 1000)))
 end
 
-redis.call('HSET', KEYS[1], 'tokens', string.format('%.6f', tokens), 'at', string.format('%.6f', now))
-redis.call('PEXPIRE', KEYS[1], math.ceil(burst / rate * 1000) + 1000)
+redis.call('HSET', KEYS[1], 'tokens', string.format('%.17g', tokens), 'at', string.format('%.17g', now))
+redis.call('PEXPIRE', KEYS[1], ARGV[3])
 return {allowed, retry_ms}
 `)
 
@@ -123,7 +125,8 @@ func (r *Redis) Allow(ctx context.Context, key string) (bool, time.Duration) {
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, r.timeout)
-	result, err := takeToken.Run(callCtx, r.client, []string{r.prefix + key}, r.limit.Rate, r.limit.Burst).Int64Slice()
+	ttl := (r.limit.refillTime() + time.Second).Milliseconds()
+	result, err := takeToken.Run(callCtx, r.client, []string{r.prefix + key}, r.limit.Rate, r.limit.Burst, ttl).Int64Slice()
 	cancel()
 	if err != nil || len(result) != 2 {
 		if ctx.Err() == nil { // a caller that went away says nothing about Redis

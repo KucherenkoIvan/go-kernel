@@ -118,7 +118,9 @@ func WithBuffer(n int) Option {
 // the dispatch loop and, when the buffer is full, the publishing request.
 // They cover the failures that pass by themselves, such as a serialization
 // conflict; an outage outlasts them and its events end in onDead. onDead
-// runs on the dispatch loop: keep it fast.
+// runs where the handlers run: on the dispatch loop, and on a publishing
+// goroutine when the buffer is full, possibly both at once. Keep it fast and
+// safe to call concurrently.
 //
 // Delivery stays in memory: events queued when the process dies are lost
 // with or without this option.
@@ -177,13 +179,17 @@ func (p *ChannelPublisher) enqueue(ctx context.Context, e ddd.DomainEvent) {
 }
 
 // Run dispatches events until ctx is cancelled. Blocks; always returns nil.
+// The handlers' context is not cancelled with ctx: an event taken off the
+// queue as the shutdown begins is handled to the end, not failed halfway.
+// Close delivers what is still queued.
 func (p *ChannelPublisher) Run(ctx context.Context) error {
+	handlerCtx := context.WithoutCancel(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case q := <-p.ch:
-			p.dispatch(q.context(ctx), q.event)
+			p.dispatch(q.context(handlerCtx), q.event)
 		}
 	}
 }

@@ -476,6 +476,61 @@ func TestConsume_StopsAfterFailuresInARow(t *testing.T) {
 	}
 }
 
+// One consumer, two topics, one broken dependency: the successes on the
+// healthy topic must not reset the count of the broken one.
+func TestConsume_FailuresInARowAreCountedPerTopic(t *testing.T) {
+	kafka.SetRetryBase(t, 10*time.Millisecond)
+	healthy, broken := uniqueContract(t), uniqueContract(t)
+
+	producer, err := kafka.NewProducer(kafka.ProducerConfig{Brokers: brokers(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = producer.Close(context.Background()) })
+
+	handled := make(chan struct{}, 4)
+	consumer := kafka.NewConsumer(kafka.ConsumerConfig{
+		Brokers: brokers(t), GroupID: "test-group-" + ddd.NewEntityID(), Logger: discard(),
+		DeadLetter: &kafka.DeadLetter{Producer: producer, MaxAttempts: 1, MaxInARow: 2},
+	})
+	kafka.Subscribe(consumer, healthy, func(context.Context, *eventsexamplev1.OrderPlacedEvent, kafka.Meta) error {
+		handled <- struct{}{}
+		return nil
+	})
+	kafka.Subscribe(consumer, broken, func(context.Context, *eventsexamplev1.OrderPlacedEvent, kafka.Meta) error {
+		return errors.New("payments database is down")
+	})
+	stopped := make(chan error, 1)
+	go func() { stopped <- consumer.Run(context.Background()) }()
+
+	send := func(c kafka.Contract[*eventsexamplev1.OrderPlacedEvent], id string) {
+		t.Helper()
+		if err := kafka.Send(context.Background(), producer, c, &eventsexamplev1.OrderPlacedEvent{OrderId: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// broken, then healthy, then broken again, each one seen before the next is sent
+	send(broken, "b-0")
+	readTopic(t, broken.Topic+".dlq", 1)
+	send(healthy, "h-0")
+	select {
+	case <-handled:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the healthy topic was not consumed")
+	}
+	send(broken, "b-1")
+
+	select {
+	case err := <-stopped:
+		if err == nil || !strings.Contains(err.Error(), "2 messages in a row") {
+			t.Fatalf("Run returned %v, want the failures-in-a-row error", err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the consumer did not stop: a success on another topic reset the count")
+	}
+}
+
 func TestConsume_ReportsLagFromTheCreationTime(t *testing.T) {
 	contract := uniqueContract(t)
 

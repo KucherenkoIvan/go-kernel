@@ -294,3 +294,36 @@ func TestWithDeadLetter_PanicInTheCallbackDoesNotStopThePublisher(t *testing.T) 
 	_ = pub.Publish(context.Background(), ddd.NoTransaction, ddd.NewEvent("E1", 1), ddd.NewEvent("E2", 2))
 	rec.wait(t, 2)
 }
+
+// Shutdown must not fail the event in hand: the handler's context stays
+// alive when Run's context is cancelled.
+func TestRun_ShutdownDoesNotCancelTheHandlerInHand(t *testing.T) {
+	pub := events.NewChannelPublisher(events.WithLogger(discardLogger()))
+	started := make(chan struct{})
+	proceed := make(chan struct{})
+	result := make(chan error, 1)
+	pub.Subscribe(events.Handler{Name: "slow", Handle: func(ctx context.Context, _ ddd.DomainEvent) error {
+		close(started)
+		<-proceed
+		result <- ctx.Err()
+		return nil
+	}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); _ = pub.Run(ctx) }()
+
+	_ = pub.Publish(context.Background(), ddd.NoTransaction, ddd.NewEvent("E", 1))
+	<-started
+	cancel() // shutdown begins while the handler is working
+	close(proceed)
+
+	if err := <-result; err != nil {
+		t.Fatalf("the handler's context was cancelled by the shutdown: %v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after the handler finished")
+	}
+}

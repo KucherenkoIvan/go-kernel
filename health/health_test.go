@@ -231,3 +231,45 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 	return s.w.Write(p)
 }
+
+// A check that ignores its context must not freeze the last "ok": the report
+// turns degraded while the round hangs, and Watch still stops with ctx.
+func TestWatch_ARoundThatHangsTurnsTheReportDegraded(t *testing.T) {
+	health.SetCheckTimeout(t, 20*time.Millisecond)
+	var hang atomic.Bool
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	checker := health.NewChecker(health.Check{Name: "postgres", Check: func(context.Context) error {
+		if hang.Load() {
+			<-release // ignores ctx
+		}
+		return nil
+	}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan error, 1)
+	go func() {
+		stopped <- checker.Watch(ctx, health.WatchConfig{
+			Interval: 10 * time.Millisecond,
+			Logger:   slog.New(slog.NewTextHandler(&syncWriter{w: &bytes.Buffer{}}, nil)),
+		})
+	}()
+	waitFor(t, func() bool { code, _ := probe(t, checker); return code == http.StatusOK })
+
+	hang.Store(true)
+	waitFor(t, func() bool { code, _ := probe(t, checker); return code == http.StatusServiceUnavailable })
+	_, report := probe(t, checker)
+	if report.Checks["health-watch"].Status != "down" || report.Checks["postgres"].Status != health.StatusOK {
+		t.Fatalf("report = %+v, want the last known checks plus a health-watch entry", report)
+	}
+
+	cancel()
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Watch did not stop while a check was hanging")
+	}
+}

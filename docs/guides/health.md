@@ -64,7 +64,7 @@ app.Adapter{Name: "health", Run: func(ctx context.Context) error {
 | How old the answer is | Fresh | Up to `Interval` plus the check timeout |
 | Logs | None | One line when a check goes down, one when it recovers |
 
-Until the first round ends, and after `Watch` returns, the probes run the checks themselves, so a probe never sees an empty report. Keep `Interval` below the probe period times its failure threshold, or the orchestrator reacts later than it is configured to.
+Until the first round ends, and after `Watch` returns, the probes run the checks themselves, so a probe never sees an empty report. A check that ignores its context and never returns cannot freeze an old answer: a round that is not done after twice the check timeout turns the report degraded, with a `health-watch` entry that says so, until the round ends. Keep `Interval` below the probe period times its failure threshold, or the orchestrator reacts later than it is configured to.
 
 ## Readiness during shutdown
 

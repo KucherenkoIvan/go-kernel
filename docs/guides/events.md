@@ -71,6 +71,7 @@ The handler adapter type-switches/asserts to the concrete event type — the Go 
 - **At-most-once, in-memory.** Events die with the process; there is no retry queue. Correct for same-service reactions (projections can be rebuilt, policies re-triggered); anything that must survive a crash belongs to the outbox.
 - **Handler errors are logged, not retried.** A handler that needs retries owns them, or the publisher is built with [`WithDeadLetter`](#failed-handlers-withdeadletter).
 - **A panicking or failing handler never affects other handlers** or the publisher itself.
+- **Shutdown does not cut a handler short.** The handlers' context is not cancelled when the service stops: the event in hand is handled to the end, and `Close` delivers the ones still queued.
 - **Full buffer → inline dispatch** (never blocking the publisher): under extreme backlog, delivery degrades to synchronous rather than deadlocking shutdown. Inline handlers run on the publishing goroutine, ahead of the events still queued and at the same time as the dispatch loop, so a handler must not assume event order or single-threaded calls.
 - **Handlers see the publisher's request id.** A queued event carries the request id of the request that published it, and the handler's context has it, so one id follows the request into its policies and projectors.
 
@@ -98,7 +99,7 @@ pub := events.NewChannelPublisher(
 | Survives a crash | Yes | No: events still in memory are lost either way |
 | A panic | The process dies, the message redelivers | Recovered, handed to the callback at once, no second run |
 
-The retries follow each other at once. A pause would stall the dispatch loop, and with a full buffer it would stall the request that publishes. So they cover the failures that pass by themselves, such as a serialization conflict. An outage outlasts them, and its events end in the callback. The callback runs on the dispatch loop, so keep it fast.
+The retries follow each other at once. A pause would stall the dispatch loop, and with a full buffer it would stall the request that publishes. So they cover the failures that pass by themselves, such as a serialization conflict. An outage outlasts them, and its events end in the callback. The callback runs where the handlers run: on the dispatch loop, and on a publishing goroutine when the buffer is full. Keep it fast and safe to call concurrently.
 
 ## Anti-patterns
 

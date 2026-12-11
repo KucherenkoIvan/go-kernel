@@ -8,6 +8,10 @@ import (
 
 // InMemory keeps the buckets in the process. It is the limiter of a
 // single-binary deployment, the test fake, and what Redis falls back to.
+//
+// It stores one bucket per key seen within the refill time (Burst / Rate)
+// and nothing bounds that number, so the keys must come from a bounded set:
+// identities or addresses, not free text a client makes up.
 type InMemory struct {
 	limit Limit
 	now   func() time.Time
@@ -52,14 +56,17 @@ func (m *InMemory) Allow(_ context.Context, key string) (bool, time.Duration) {
 		return true, 0
 	}
 	m.buckets[key] = b
-	return false, time.Duration((1 - b.tokens) / m.limit.Rate * float64(time.Second))
+	return false, wait((1 - b.tokens) / m.limit.Rate)
 }
 
-// sweep drops the buckets that have refilled, once per refill time, so the
-// map holds only the keys seen lately. Called with mu held.
+// sweepEvery bounds the time between sweeps for limits with a long refill.
+const sweepEvery = time.Minute
+
+// sweep drops the buckets that have refilled, so the map holds only the
+// keys seen within the refill time. Called with mu held.
 func (m *InMemory) sweep(now time.Time) {
 	idle := m.limit.refillTime()
-	if now.Sub(m.sweptAt) < idle {
+	if now.Sub(m.sweptAt) < min(idle, sweepEvery) {
 		return
 	}
 	m.sweptAt = now

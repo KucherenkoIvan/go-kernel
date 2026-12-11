@@ -17,6 +17,7 @@ package ratelimit
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 )
 
@@ -43,14 +44,29 @@ func Per(n int, period time.Duration) Limit {
 	return Limit{Rate: float64(n) / period.Seconds(), Burst: n}
 }
 
+// mustBeValid also rejects NaN and an infinite rate, which Per gives for a
+// zero period: such a bucket would deny or allow everything.
 func (l Limit) mustBeValid() {
-	if l.Rate <= 0 || l.Burst <= 0 {
-		panic(fmt.Sprintf("ratelimit: a limit needs a positive Rate and Burst, got %+v", l))
+	if !(l.Rate > 0) || math.IsInf(l.Rate, 0) || l.Burst <= 0 {
+		panic(fmt.Sprintf("ratelimit: a limit needs a positive, finite Rate and a positive Burst, got %+v", l))
 	}
+}
+
+// maxWait caps every duration the limiter computes: a rate close to zero
+// would otherwise overflow time.Duration.
+const maxWait = 10 * 365 * 24 * time.Hour
+
+// wait converts seconds to a duration between 1ns and maxWait. It is never
+// zero: a denied call always has something to wait for.
+func wait(seconds float64) time.Duration {
+	if seconds >= maxWait.Seconds() {
+		return maxWait
+	}
+	return max(time.Nanosecond, time.Duration(seconds*float64(time.Second)))
 }
 
 // refillTime is how long an empty bucket needs to fill up. A bucket nobody
 // touched for that long is full, which is the same as not stored at all.
 func (l Limit) refillTime() time.Duration {
-	return time.Duration(float64(l.Burst) / l.Rate * float64(time.Second))
+	return wait(float64(l.Burst) / l.Rate)
 }

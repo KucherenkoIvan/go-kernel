@@ -81,7 +81,7 @@ consumer := kafka.NewConsumer(kafka.ConsumerConfig{
 | The handler failed `MaxAttempts` times on one message | The message is published to `<topic>.dlq` (`TopicSuffix`), then its offset is committed |
 | The payload cannot be decoded | Moved at once, without attempts |
 | The dead-letter topic does not accept the message | The consumer retries the publish and commits nothing. A message is never dropped |
-| `MaxInARow` messages in a row used up their attempts | `Run` returns an error and the service shuts down. The last of those messages stays in its topic, uncommitted |
+| `MaxInARow` messages of one topic in a row used up their attempts | `Run` returns an error and the service shuts down. The last of those messages stays in its topic, uncommitted |
 
 The dead-lettered message keeps its payload, key and headers, so the source contract decodes it: `kafka.NewContract[*eventsexamplev1.OrderPlacedEvent](contract.Topic + ".dlq")`. The consumer adds these headers:
 
@@ -97,7 +97,7 @@ The dead-lettered message keeps its payload, key and headers, so the source cont
 Two things to know before turning it on:
 
 - **Order.** A dead-lettered message is taken out of its key's order, and the messages after it are handled without it. Keep the default for handlers that need every message of a key.
-- **Outages.** A database that is down fails every message. `MaxInARow` is the guard: the consumer stops after a few failed messages in a row instead of moving the whole topic. A handler success resets the count, and undecodable payloads do not count. With the default of 5, an outage moves at most 4 messages before the consumer stops.
+- **Outages.** A database that is down fails every message. `MaxInARow` is the guard: the consumer stops after a few failed messages in a row instead of moving the whole topic. The count is kept per topic, a handler success resets it, and undecodable payloads do not count. With the default of 5, an outage moves at most 4 messages of a topic before the consumer stops. The count starts again when the service starts, so each restart during an outage can move 4 more: the restarts need a backoff, which an orchestrator's crash loop has.
 
 ### Lag
 
