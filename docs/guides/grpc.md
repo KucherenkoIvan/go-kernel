@@ -273,6 +273,28 @@ if errors.As(err, &remote) && remote.Code == "quota_exceeded" {
 - **Details travel on.** `RemoteDomainError` has an `ErrorDetails()` of its own, so a use-case that returns a downstream service's domain error passes its details to this service's clients together with the code, over gRPC and HTTP alike. Wrap the error in one of your own to stop that.
 - **At most 2 KiB, valid UTF-8.** The details go in the status trailer, and a trailer a proxy refuses costs the client the whole status. Keys and values together over 2 KiB, or any that is not valid UTF-8, are left out: the client gets the code alone and the server logs `domain error details not sent` at warn with the reason.
 
+## The library's own log
+
+grpc-go logs on its own (connection failures, transport errors, what it thinks of a misbehaving peer). Left alone it writes its errors to stderr as plain text lines, past the service's logger and its JSON format, and drops everything else. Route it through the service's logger in `main`:
+
+```go
+logger := observability.NewLogger("myservice")
+slog.SetDefault(logger)
+grpckit.SetLibraryLogger(logger) // before the first server or connection
+```
+
+| The library logs at | The service's log gets |
+|---|---|
+| error, fatal | error |
+| warning | debug, with `severity=warning` |
+| info | debug, with `severity=info` |
+
+Every line carries `component=grpc`. At the info level the log holds what the library printed before and nothing more; at debug it also shows the connection state changes and failed dial attempts that explain an `Unavailable`.
+
+- **Call it once, before gRPC runs.** It replaces a process-wide setting of the library that is not safe to change later. A library never calls it; `main` does.
+- **`GRPC_GO_LOG_SEVERITY_LEVEL` and `GRPC_GO_LOG_VERBOSITY_LEVEL` stop applying.** They configure the logger this call replaces. The service's log level decides instead.
+- **After a fatal line the library exits the process** with code 1, as it does without this call. The line is in the service's log first.
+
 ## Custom interceptors
 
 Auth, rate limiting, metrics — appended via `WithUnaryInterceptor` and `WithStreamInterceptor`, always running *inside* the standard chain, which means: panics recovered, request id already in context, and domain errors returned by an interceptor encoded like handler errors. The two chains are separate: a concern that applies to every RPC is registered with both, or streams bypass it. A stream interceptor hands the handler a derived context with `grpckit.StreamWithContext(ctx, ss)`, since a stream handler takes no context argument.
@@ -330,6 +352,8 @@ conn, _ := grpckit.Connect("passthrough:///bufnet",
 | `stream.Send` from several goroutines | One sending goroutine per stream; fan in through a channel |
 | A detail packed into the code, or a second error type per variant | `ErrorDetails()` on the domain error; the client reads `remote.Details` |
 | Details that hold a document (a dump, a list of thousands of ids) | A few short facts; over 2 KiB they are not sent |
+| grpc-go's stderr lines next to a JSON log | `grpckit.SetLibraryLogger(logger)` in `main` |
+| `SetLibraryLogger` from a package's `init`, a test helper or a request path | Once in `main`, before the first server or connection |
 | Interceptors passed through `WithGRPCOptions(grpc.UnaryInterceptor(...))` | `WithUnaryInterceptor` / `WithStreamInterceptor`; only those run inside the standard chain |
 | Hand-written `ServerStream` wrapper just to change `Context()` | `grpckit.StreamWithContext(ctx, ss)` |
 | Wrapping a `status.Error` with `fmt.Errorf` before returning it | Return it as is; the wrapping text becomes the client-visible message |

@@ -10,6 +10,7 @@ gRPC servers and clients with the kernel's standard interceptor chain — servic
 - `Connect` / `MustConnect` — client with request-id propagation and error decoding, on unary calls and streams (a stream's final status is decoded where `Recv` / `CloseAndRecv` returns it)
 - An RPC ended by its own context (client cancel, deadline, the connection closed on shutdown), unary or streaming, is reported as `Canceled`/`DeadlineExceeded` instead of a masked `Internal`, and logged at debug (cancel) or warn (deadline, `Unavailable`) instead of as a handler error
 - `RemoteDomainError` — a domain error received over the wire; embeds `ddd.DomainError`, so `ddd.IsDomainError` works **across service boundaries**. `Details` holds what the server's error returned from `ErrorDetails()` (at most 2 KiB), and travels on if the error is returned to this service's own clients
+- `SetLibraryLogger(logger)` — grpc-go's own log through the service's logger instead of plain lines on stderr: its errors at error, its info and warning lines at debug. Process-wide, called once in `main` before gRPC runs
 - Any other error (including panics) reaches clients as a masked `Internal`; gRPC status errors pass through unchanged
 
 ```go
