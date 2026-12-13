@@ -161,6 +161,22 @@ func TestNewAssets_EmptyTreeIsAnError(t *testing.T) {
 	}
 }
 
+func TestNewAssets_NeedsAPrefix(t *testing.T) {
+	for _, prefix := range []string{"", "/"} {
+		if _, err := webui.NewAssets(assetFiles(), prefix); err == nil {
+			t.Errorf("prefix %q was accepted", prefix)
+		}
+	}
+	// the slashes around it don't matter
+	assets, err := webui.NewAssets(assetFiles(), "static/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u := mustURL(t, assets, "app.css"); !strings.HasPrefix(u, "/static/app.css?v=") {
+		t.Errorf("URL %q", u)
+	}
+}
+
 func TestWithAssets_TemplateFunc(t *testing.T) {
 	assets := mustAssets(t, assetFiles())
 	renderer, err := webui.NewRenderer(fstest.MapFS{

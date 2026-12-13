@@ -69,7 +69,7 @@ The shell's own renderer is the one `ErrorPages` gets.
 var staticFS embed.FS
 
 static, _ := fs.Sub(staticFS, "static")
-assets, err := webui.NewAssets(static, "/static") // hashes every file once
+assets, err := webui.NewAssets(static, "/static") // hashes every file once: the tree must not change while the app runs
 renderer, err := webui.NewRenderer(templates, webui.WithAssets(assets))
 assets.Mount(r) // on the router itself, not on a group with a path
 ```
@@ -131,9 +131,9 @@ web.GET("/items", func(c *gin.Context) {
 })
 ```
 
-`WantsFragment` is the decision, not `IsHTMX`. htmx sets `HX-Request` on every request it makes, including the one that restores a page on Back, and that one needs the full page. `IsHTMX` only says who is asking.
+`WantsFragment` is the decision, not `IsHTMX`. htmx sets `HX-Request` on every request it makes, including the two that need the full page: the one that restores a page on Back, and a navigation through `hx-boost`. `IsHTMX` only says who is asking.
 
-`Render`, `RenderFragment` and `Redirect` add `Vary: HX-Request, HX-History-Restore-Request`. One URL answers with a page or with a fragment, and without `Vary` a browser can keep the fragment in its cache and show it as the whole page when the user comes back to that URL from another site.
+`Render`, `RenderFragment` and `Redirect` add `Vary` for the three htmx request headers the decision reads. One URL answers with a page or with a fragment, and without `Vary` a browser can keep the fragment in its cache and show it as the whole page when the user comes back to that URL from another site.
 
 ## Back and forward
 
@@ -241,10 +241,13 @@ Known gap, accepted for now: a **panic** in a web handler is recovered by the gl
 
 ## Security
 
-A web UI is driven by a browser, and a browser sends the app whatever any open page tells it to. Install `httpapi.SameOrigin()` on the router, and for a local tool without a login also `httpapi.AllowedHosts` and `httpapi.CheckLoopbackListen`. The [HTTP guide](./http.md#requests-from-a-browser) has the details.
+A web UI is driven by a browser, and a browser sends the app whatever any open page tells it to. Build the router with `httpapi.WithSameOrigin()`, and for a local tool without a login also with `httpapi.WithAllowedHosts`, after `httpapi.CheckLoopbackListen` on the listen address. The [HTTP guide](./http.md#requests-from-a-browser) has the details.
 
 ```go
-r.Use(httpapi.AllowedHosts(httpapi.LoopbackHosts(port)...), httpapi.SameOrigin())
+r := httpapi.NewRouter(
+	httpapi.WithAllowedHosts(httpapi.LoopbackHosts(port)...),
+	httpapi.WithSameOrigin(),
+)
 ```
 
 `SameOrigin` passes GET, so a GET handler must not change state. Forms post.
@@ -282,6 +285,6 @@ Server push (htmx's SSE extension over domain events) is deliberately not built 
 | A refusal answered with 200 and an error inside | The truthful status; the form fragment for a refusal the user can fix, `httpapi.Fail` for the rest |
 | A hard-coded `/static/app.css` in a template | `{{asset "app.css"}}`, or browsers keep the old file after an upgrade |
 | One template directory for every feature, or a hand-merged file system | A shell renderer and `shell.Extend(featureFS)` per feature |
-| A web UI without `httpapi.SameOrigin`, or a local tool without `AllowedHosts` | See [Security](#security) |
+| A web UI without `httpapi.WithSameOrigin`, or a local tool without `WithAllowedHosts` | See [Security](#security) |
 | A GET route that changes state | POST, PUT, PATCH or DELETE; the origin check passes safe methods |
 | Tests that assert on visible text | Ids, `name` attributes, `hx-*` routes and statuses |

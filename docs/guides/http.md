@@ -142,11 +142,17 @@ if err := httpapi.CheckLoopbackListen(cfg.HTTPAddr); err != nil { // refuses 0.0
 }
 _, port, _ := net.SplitHostPort(cfg.HTTPAddr)
 
-r := httpapi.NewRouter()
-r.Use(httpapi.AllowedHosts(httpapi.LoopbackHosts(port)...), httpapi.SameOrigin())
+r := httpapi.NewRouter(
+	httpapi.WithAllowedHosts(httpapi.LoopbackHosts(port)...),
+	httpapi.WithSameOrigin(),
+)
 ```
 
-`LoopbackHosts(port)` is `localhost`, `127.0.0.1` and `[::1]` with the port. When the tool listens on port 0, pass the port the listener got, not the configured one.
+The router options put both in the standard chain, so they cover every route, the unknown ones included. `AllowedHosts` and `SameOrigin` are also plain middleware, for a group that needs them when the rest of the router doesn't. Don't install them with a late `r.Use`: gin gives a middleware only to the routes and groups registered after the call, and the earlier ones stay open without any sign of it.
+
+`LoopbackHosts(port)` is `localhost`, `127.0.0.1` and `[::1]` with the port. When the tool listens on port 0, pass the port the listener got, not the configured one. A tool reached under another name or another `127.0.0.0/8` address adds that host to the list.
+
+`SameOrigin` passes every GET, and browsers let any page open a WebSocket to any origin. A WebSocket endpoint has to check `Origin` itself.
 
 A service behind a login still wants `SameOrigin` on its cookie-authenticated routes. A JSON API called by other origins on purpose (a separate frontend, with CORS and a bearer token) is the one case that leaves it off.
 
@@ -178,7 +184,8 @@ r.ServeHTTP(w, req)
 | Business logic in handlers | Handlers bind, call a use-case, respond |
 | Reading `gin.Context` keys for identity | Principal lives in `c.Request.Context()` via the `auth` package |
 | Raw `binding`-less DTO fields | Every input field carries a `binding` tag |
-| A local tool without a login and without `AllowedHosts` + `SameOrigin` | Any page open in the browser can submit its forms, and a rebinding page can read it; install both on the router |
+| A local tool without a login and without `WithAllowedHosts` + `WithSameOrigin` | Any page open in the browser can submit its forms, and a rebinding page can read it; give both options to `NewRouter` |
+| `r.Use(httpapi.SameOrigin())` after routes are registered | The earlier routes don't get it; use the `NewRouter` options |
 | A local tool listening on `0.0.0.0` or `:8080` | `CheckLoopbackListen` at startup |
 | A GET handler that changes state | `SameOrigin` passes safe methods; change state only on POST, PUT, PATCH and DELETE |
 | Using `c.ClientIP()` for rate limits or audit behind a proxy without `SetTrustedProxies` | Name the proxies; until then `ClientIP()` is the proxy's address, which is safe but not the client's |

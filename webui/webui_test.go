@@ -286,6 +286,8 @@ func TestWantsFragment(t *testing.T) {
 		{"an htmx request gets the fragment", map[string]string{"HX-Request": "true"}, "true"},
 		{"htmx restoring history without a snapshot gets the page",
 			map[string]string{"HX-Request": "true", "HX-History-Restore-Request": "true"}, "false"},
+		{"a navigation through hx-boost gets the page",
+			map[string]string{"HX-Request": "true", "HX-Boosted": "true"}, "false"},
 	} {
 		if got := do(r, "GET", "/", tc.header).Body.String(); got != tc.want {
 			t.Errorf("%s: WantsFragment = %s", tc.name, got)
@@ -310,9 +312,9 @@ func TestRender_VaryOnHTMXHeaders(t *testing.T) {
 		header map[string]string
 		want   []string
 	}{
-		{"/items", nil, []string{"Accept-Encoding, hx-request", "HX-History-Restore-Request"}},
-		{"/items", map[string]string{"HX-Request": "true"}, []string{"Accept-Encoding, hx-request", "HX-History-Restore-Request"}},
-		{"/go", nil, []string{"HX-Request", "HX-History-Restore-Request"}},
+		{"/items", nil, []string{"Accept-Encoding, hx-request", "HX-History-Restore-Request", "HX-Boosted"}},
+		{"/items", map[string]string{"HX-Request": "true"}, []string{"Accept-Encoding, hx-request", "HX-History-Restore-Request", "HX-Boosted"}},
+		{"/go", nil, []string{"HX-Request", "HX-History-Restore-Request", "HX-Boosted"}},
 	} {
 		got := do(r, "GET", tc.path, tc.header).Header().Values("Vary")
 		if strings.Join(got, "|") != strings.Join(tc.want, "|") {
@@ -324,6 +326,7 @@ func TestRender_VaryOnHTMXHeaders(t *testing.T) {
 func TestErrorPages_HTMXAction(t *testing.T) {
 	htmx := map[string]string{"HX-Request": "true"}
 	restore := map[string]string{"HX-Request": "true", "HX-History-Restore-Request": "true"}
+	boosted := map[string]string{"HX-Request": "true", "HX-Boosted": "true"}
 	fail := func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) }
 
 	t.Run("without a fragment the error page replaces the body", func(t *testing.T) {
@@ -355,8 +358,9 @@ func TestErrorPages_HTMXAction(t *testing.T) {
 			t.Fatalf("retarget %q reswap %q", w.Header().Get("HX-Retarget"), w.Header().Get("HX-Reswap"))
 		}
 
-		// a plain request and a history restore still get the page, untargeted
-		for _, header := range []map[string]string{nil, restore} {
+		// a plain request, a history restore and a boosted navigation still
+		// get the page, untargeted
+		for _, header := range []map[string]string{nil, restore, boosted} {
 			w := do(r, "POST", "/use", header)
 			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "<html>") || w.Header().Get("HX-Retarget") != "" {
 				t.Fatalf("%v: got %d %q retarget %q", header, w.Code, w.Body.String(), w.Header().Get("HX-Retarget"))
@@ -375,6 +379,31 @@ func TestErrorPages_HTMXAction(t *testing.T) {
 			t.Fatalf("got %q retarget %q reswap %q", w.Body.String(), w.Header().Get("HX-Retarget"), w.Header().Get("HX-Reswap"))
 		}
 	})
+}
+
+// When the error fragment itself can't render, the JSON middleware answers,
+// and that answer must not carry the fragment's target.
+func TestErrorPages_RenderFailureLeavesNoHTMXHeaders(t *testing.T) {
+	for _, opts := range [][]webui.ErrorPagesOption{
+		{webui.WithErrorFragment("no_such_partial", "#error")},
+		nil,
+	} {
+		r, renderer := setup(t)
+		page := "error"
+		if opts == nil {
+			page = "no_such_page"
+		}
+		r.Group("/", webui.ErrorPages(renderer, page, append(opts, webui.WithLogger(discard()))...)).
+			POST("/use", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
+
+		w := do(r, "POST", "/use", map[string]string{"HX-Request": "true"})
+		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "internal_error") {
+			t.Fatalf("got %d %q, want the masked JSON 500", w.Code, w.Body.String())
+		}
+		if w.Header().Get("HX-Retarget") != "" || w.Header().Get("HX-Reswap") != "" {
+			t.Errorf("the JSON answer kept retarget %q reswap %q", w.Header().Get("HX-Retarget"), w.Header().Get("HX-Reswap"))
+		}
+	}
 }
 
 func TestHTMXConfig_TemplateFunc(t *testing.T) {

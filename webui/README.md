@@ -7,7 +7,7 @@ The HTML presentation kit for Gin: server-rendered pages and htmx fragments over
 - `ErrorPages(renderer, page, ...)` — group-scoped middleware rendering failures as HTML pages with the same precedence as the JSON side (`HTTPError` → its status, domain errors → 400 or `WithErrorStatus`, everything else masked as 500); the template gets `ErrorPageData{Status, Code, Details, RequestID}`; `/api` keeps JSON untouched
 - A failed htmx action keeps its status and gets the `WithErrorFragment(fragment, target)` partial in a message slot, or without one the error page in place of the body
 - `NewAssets(fs, "/static")` — embedded assets (vendored htmx, css) under URLs that carry a content hash: `{{asset "app.css"}}` in templates via `WithAssets`, `assets.Mount(r)` to serve them; a versioned URL is cached for good, anything else revalidates against an `ETag`. `Static` is deprecated: its URLs outlive an upgrade by an hour
-- `WantsFragment(c)` — the fragment-vs-page decision: an htmx request, except the one that restores history and needs the page; `IsHTMX(c)` only says the request came from htmx
+- `WantsFragment(c)` — the fragment-vs-page decision: an htmx request, except the two that need the page (history restore, `hx-boost`); `IsHTMX(c)` only says the request came from htmx
 - `Redirect(c, location)` — a redirect htmx can actually follow
 - `{{htmxConfig}}` in the layout's head — the htmx 2 settings the kit relies on: Back and Forward ask the server, and 4xx/5xx answers are swapped instead of dropped
 - Every rendered answer carries `Vary` for the htmx request headers, so a cache never hands a fragment to a request for the page

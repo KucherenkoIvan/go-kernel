@@ -23,6 +23,9 @@ import (
 type routerConfig struct {
 	logger        *slog.Logger
 	errorStatuses map[string]int
+	checkHosts    bool
+	allowedHosts  []string
+	sameOrigin    bool
 }
 
 // RouterOption customizes NewRouter.
@@ -41,6 +44,18 @@ func WithLogger(logger *slog.Logger) RouterOption {
 // Unmapped domain errors default to 400.
 func WithErrorStatus(domainCode string, status int) RouterOption {
 	return func(c *routerConfig) { c.errorStatuses[domainCode] = status }
+}
+
+// WithAllowedHosts installs AllowedHosts in the standard chain, so it
+// covers every route of the router, the unknown ones included.
+func WithAllowedHosts(hosts ...string) RouterOption {
+	return func(c *routerConfig) { c.checkHosts, c.allowedHosts = true, hosts }
+}
+
+// WithSameOrigin installs SameOrigin in the standard chain, so it covers
+// every route of the router.
+func WithSameOrigin() RouterOption {
+	return func(c *routerConfig) { c.sameOrigin = true }
 }
 
 // NewRouter creates a *gin.Engine with the standard middleware chain
@@ -81,6 +96,12 @@ func NewRouter(opts ...RouterOption) *gin.Engine {
 		recoveryMiddleware(cfg.logger),
 		errorMiddleware(cfg.logger, statusFor),
 	)
+	if cfg.checkHosts {
+		r.Use(AllowedHosts(cfg.allowedHosts...))
+	}
+	if cfg.sameOrigin {
+		r.Use(SameOrigin())
+	}
 	// unknown routes answer in the error contract too; r.NoRoute replaces it
 	r.NoRoute(func(c *gin.Context) { Fail(c, NotFound("not_found")) })
 	return r

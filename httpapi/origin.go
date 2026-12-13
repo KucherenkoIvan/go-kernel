@@ -21,7 +21,14 @@ import (
 // in Host, which is how it is told apart. A service the browser reaches
 // without a login needs this on every route, GET included:
 //
-//	r.Use(httpapi.AllowedHosts(httpapi.LoopbackHosts(port)...), httpapi.SameOrigin())
+//	r := httpapi.NewRouter(
+//		httpapi.WithAllowedHosts(httpapi.LoopbackHosts(port)...),
+//		httpapi.WithSameOrigin(),
+//	)
+//
+// Prefer the router options to r.Use: gin gives a middleware only to the
+// routes and groups registered after the Use call, so a late r.Use leaves
+// the earlier routes open without any sign of it.
 //
 // It panics without hosts: a list that allows nothing is a wiring mistake.
 func AllowedHosts(hosts ...string) gin.HandlerFunc {
@@ -51,7 +58,11 @@ func AllowedHosts(hosts ...string) gin.HandlerFunc {
 // Sec-Fetch-Site header, or for a browser without it the Origin header
 // compared with Host. A request with neither is not from a browser and
 // passes, so curl and other services are unaffected. Safe methods always
-// pass, so a GET handler must not change state.
+// pass, so a GET handler must not change state, and a WebSocket endpoint
+// (a GET that browsers allow across origins) needs its own Origin check.
+//
+// For the whole router use WithSameOrigin; as a middleware it covers only
+// the routes registered after it.
 func SameOrigin() gin.HandlerFunc {
 	protection := http.NewCrossOriginProtection()
 	return func(c *gin.Context) {
@@ -66,7 +77,8 @@ func SameOrigin() gin.HandlerFunc {
 // LoopbackHosts returns the Host values a browser on this machine sends to
 // a service listening on port: localhost, 127.0.0.1 and [::1] with the
 // port, and without it for port 80 or 443. It is the AllowedHosts list for
-// a local tool.
+// a local tool. A tool reached under another name or another 127.0.0.0/8
+// address adds that host to the list itself.
 func LoopbackHosts(port string) []string {
 	names := []string{"localhost", "127.0.0.1", "[::1]"}
 	hosts := make([]string, 0, 2*len(names))

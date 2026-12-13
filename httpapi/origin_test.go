@@ -139,6 +139,50 @@ func TestAllowedHostsWithSameOrigin_Rebinding(t *testing.T) {
 	}
 }
 
+// The router options put the guards in the standard chain, so they cover
+// every route. The same middleware given to r.Use after a route is
+// registered would not cover that route.
+func TestNewRouter_GuardOptionsCoverEveryRoute(t *testing.T) {
+	r := httpapi.NewRouter(
+		httpapi.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		httpapi.WithAllowedHosts(httpapi.LoopbackHosts("8080")...),
+		httpapi.WithSameOrigin(),
+	)
+	ok := func(c *gin.Context) { c.String(http.StatusOK, "ok") }
+	r.GET("/", ok)
+	r.POST("/", ok)
+	r.Group("/api").POST("/", ok)
+
+	if w := send(r, "POST", "localhost:8080", map[string]string{"Sec-Fetch-Site": "same-origin"}); w.Code != http.StatusOK {
+		t.Errorf("the tool's own form: got %d", w.Code)
+	}
+	if w := send(r, "GET", "evil.example.net:8080", nil); w.Code != http.StatusForbidden {
+		t.Errorf("a rebinding page reading: got %d", w.Code)
+	}
+	if w := send(r, "POST", "localhost:8080", map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+		t.Errorf("a cross-site form: got %d", w.Code)
+	}
+
+	for _, path := range []string{"/api/", "/no-such-route"} {
+		req := httptest.NewRequest("POST", path, nil)
+		req.Host = "evil.example.net:8080"
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "host_not_allowed") {
+			t.Errorf("%s from a rebinding page: got %d %q", path, w.Code, w.Body.String())
+		}
+	}
+}
+
+func TestNewRouter_AllowedHostsOptionPanicsWithoutHosts(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("an empty allow-list was accepted")
+		}
+	}()
+	httpapi.NewRouter(httpapi.WithAllowedHosts())
+}
+
 func TestCheckLoopbackListen(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1:8080", "127.0.0.2:0", "localhost:8080", "LOCALHOST:8080", "[::1]:8080"} {
 		if err := httpapi.CheckLoopbackListen(addr); err != nil {

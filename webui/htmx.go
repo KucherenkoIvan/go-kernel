@@ -12,6 +12,7 @@ import (
 const (
 	headerHXRequest        = "HX-Request"
 	headerHXHistoryRestore = "HX-History-Restore-Request"
+	headerHXBoosted        = "HX-Boosted"
 )
 
 // IsHTMX reports whether the request came from htmx. It is not the
@@ -29,12 +30,14 @@ func IsHTMX(c *gin.Context) bool {
 //	}
 //	renderer.Render(c, http.StatusOK, "items", data)
 //
-// It is true for an htmx request, except the one htmx sends on Back or
-// Forward when it has no snapshot of the page: that request carries
-// HX-Request too, and htmx puts its answer in place of the whole body, so
-// it needs the full page.
+// It is true for an htmx request, except the two that carry HX-Request and
+// still need the full page, because htmx puts their answer in place of the
+// whole body: the one htmx sends on Back or Forward when it has no snapshot
+// of the page, and a navigation through hx-boost.
 func WantsFragment(c *gin.Context) bool {
-	return IsHTMX(c) && c.GetHeader(headerHXHistoryRestore) != "true"
+	return IsHTMX(c) &&
+		c.GetHeader(headerHXHistoryRestore) != "true" &&
+		c.GetHeader(headerHXBoosted) != "true"
 }
 
 // Redirect sends the client to location the way it can actually follow:
@@ -61,7 +64,7 @@ func varyOnHTMX(c *gin.Context) {
 			have = append(have, http.CanonicalHeaderKey(strings.TrimSpace(name)))
 		}
 	}
-	for _, name := range []string{headerHXRequest, headerHXHistoryRestore} {
+	for _, name := range []string{headerHXRequest, headerHXHistoryRestore, headerHXBoosted} {
 		if !slices.Contains(have, http.CanonicalHeaderKey(name)) {
 			h.Add("Vary", name)
 		}

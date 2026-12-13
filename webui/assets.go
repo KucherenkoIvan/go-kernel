@@ -38,13 +38,18 @@ type Assets struct {
 	hashes map[string]string
 }
 
-// NewAssets hashes every file in fsys. urlPrefix is the URL path the files
-// are served under, "/static"; Mount registers it and URL builds on it.
+// NewAssets hashes every file in fsys, once: the files must not change
+// while the app runs, which holds for an embed.FS. urlPrefix is the URL path the files
+// are served under, "/static"; Mount registers it and URL builds on it. It
+// can't be the root: Mount takes every GET under the prefix.
 func NewAssets(fsys fs.FS, urlPrefix string) (*Assets, error) {
 	a := &Assets{
 		fsys:   fsys,
 		prefix: "/" + strings.Trim(urlPrefix, "/"),
 		hashes: map[string]string{},
+	}
+	if a.prefix == "/" {
+		return nil, fmt.Errorf("webui: assets need a URL prefix of their own, such as /static")
 	}
 	err := fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {

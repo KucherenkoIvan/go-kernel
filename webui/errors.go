@@ -124,16 +124,24 @@ func ErrorPages(r *Renderer, page string, opts ...ErrorPagesOption) gin.HandlerF
 			r.Render(c, status, page, data)
 			return
 		}
+		target := cfg.target
 		if cfg.fragment == "" {
-			c.Header("HX-Retarget", "body")
+			target = "body"
+		}
+		if target != "" {
+			c.Header("HX-Retarget", target)
 			c.Header("HX-Reswap", "innerHTML")
+		}
+		if cfg.fragment == "" {
 			r.Render(c, status, page, data)
-			return
+		} else {
+			r.RenderFragment(c, status, cfg.fragment, data)
 		}
-		if cfg.target != "" {
-			c.Header("HX-Retarget", cfg.target)
-			c.Header("HX-Reswap", "innerHTML")
+		if !c.Writer.Written() {
+			// the render failed and the JSON middleware answers instead:
+			// that answer must not go where the fragment was meant to
+			c.Writer.Header().Del("HX-Retarget")
+			c.Writer.Header().Del("HX-Reswap")
 		}
-		r.RenderFragment(c, status, cfg.fragment, data)
 	}
 }
