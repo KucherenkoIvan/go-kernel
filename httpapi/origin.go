@@ -57,8 +57,9 @@ func AllowedHosts(hosts ...string) gin.HandlerFunc {
 //
 // The check is net/http's CrossOriginProtection: the browser's
 // Sec-Fetch-Site header, or for a browser without it the Origin header
-// compared with Host. A request with neither is not from a browser and
-// passes, so curl and other services are unaffected. Safe methods always
+// compared with Host. A request with neither passes: it comes from curl,
+// from another service, or from a browser too old to send them, and every
+// current browser sends Sec-Fetch-Site on a cross-site request. Safe methods always
 // pass, so a GET handler must not change state, and a WebSocket endpoint
 // (a GET that browsers allow across origins) needs its own Origin check.
 //

@@ -183,7 +183,7 @@ The fragment replaces the content of `#error` whatever target, swap and `hx-sele
 
 `ErrorPages` panics at startup when the renderer has no such page or fragment.
 
-Answers that don't come from `ErrorPages` are JSON, and with `{{htmxConfig}}` htmx puts them into the page as text. Three cases are left: an unknown route (give `r.NoRoute` the middleware, see below), a panic in a handler, and a 403 from the origin guards.
+Answers that don't come from `ErrorPages` are JSON, and with `{{htmxConfig}}` htmx puts them into the page as text. htmx parses every swapped answer as HTML whatever its content type, so this is safe only because the JSON contract escapes `<`, `>` and `&` (gin's `c.JSON`; a test pins it). Don't answer an htmx route with `c.PureJSON` or hand-written JSON that carries user input. Three cases are left: an unknown route (give `r.NoRoute` the middleware, see below), a panic in a handler, and a 403 from the origin guards.
 
 ## A worked example: a form, a refusal at its field, a swap
 

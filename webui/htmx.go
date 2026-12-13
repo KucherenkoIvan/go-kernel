@@ -64,10 +64,14 @@ func varyOnHTMX(c *gin.Context) {
 			have = append(have, http.CanonicalHeaderKey(strings.TrimSpace(name)))
 		}
 	}
+	var missing []string
 	for _, name := range []string{headerHXRequest, headerHXHistoryRestore, headerHXBoosted} {
 		if !slices.Contains(have, http.CanonicalHeaderKey(name)) {
-			h.Add("Vary", name)
+			missing = append(missing, name)
 		}
+	}
+	if len(missing) > 0 {
+		h.Add("Vary", strings.Join(missing, ", "))
 	}
 }
 
