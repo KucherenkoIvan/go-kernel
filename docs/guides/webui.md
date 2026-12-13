@@ -59,7 +59,7 @@ shell, err := webui.NewRenderer(shellTemplates, webui.WithAssets(assets))
 pages, err := shell.Extend(ordersTemplates) // opts add template funcs for this feature only
 ```
 
-`Extend` returns a new renderer and leaves the shell alone. The feature's pages render inside the shell's layout and can use the shell's partials and functions. Layouts stay with the shell: a `layouts/` directory in a feature is an error. Two features can each have a partial named `list`, because neither sees the other's. A feature page named like one of the shell's (`error`), or a feature partial that defines a template the shell already defines, fails `Extend` with an error naming both files.
+`Extend` returns a new renderer and leaves the shell alone. The feature's pages render inside the shell's layout and can use the shell's partials and functions. Layouts stay with the shell: `layouts/*.html` in a feature is an error. Two features can each have a partial named `list`, because neither sees the other's. A feature page named like one of the shell's (`error`), or a feature partial that defines a template the shell already defines, fails `Extend` with an error naming both files.
 
 The shell's own renderer is the one `ErrorPages` gets.
 

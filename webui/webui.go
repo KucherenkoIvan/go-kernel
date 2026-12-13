@@ -80,11 +80,11 @@ func WithFuncs(funcs template.FuncMap) Option {
 //
 //	<head>{{htmxConfig}}<script src="{{asset "htmx.min.js"}}"></script></head>
 //
-// It emits the htmx-config meta tag that makes htmx 2 load the page from
-// the server on Back and Forward instead of restoring its own snapshot,
-// and swap 4xx and 5xx answers instead of dropping them. ErrorPages relies
-// on the second. An app that writes its own htmx-config tag has to keep
-// both.
+// It emits the htmx-config meta tag that makes htmx 2 reload the page on
+// Back and Forward instead of restoring a snapshot (historyCacheSize 0,
+// refreshOnHistoryMiss), and swap 4xx and 5xx answers instead of dropping
+// them. ErrorPages relies on the last. An app that writes its own
+// htmx-config tag has to keep all three settings.
 func NewRenderer(fsys fs.FS, opts ...Option) (*Renderer, error) {
 	cfg := &rendererConfig{funcs: template.FuncMap{"htmxConfig": htmxConfig}}
 	for _, opt := range opts {
@@ -109,7 +109,7 @@ func NewRenderer(fsys fs.FS, opts ...Option) (*Renderer, error) {
 
 // Extend returns a renderer for one feature: everything the receiver has,
 // plus the pages/*.html and partials/*.html in fsys (layouts stay with the
-// shell: a layouts/ directory in fsys is an error). The receiver is the
+// shell: layouts/*.html in fsys is an error). The receiver is the
 // shell (the layout, the error page, the partials every page uses) and is
 // not changed, so each feature keeps its templates in its own folder and
 // its partial names to itself:
@@ -122,6 +122,9 @@ func NewRenderer(fsys fs.FS, opts ...Option) (*Renderer, error) {
 // only. A page named like one of the shell's, or a partial defining a
 // template the shell already defines, is an error naming both files.
 func (r *Renderer) Extend(fsys fs.FS, opts ...Option) (*Renderer, error) {
+	if layouts, _ := fs.Glob(fsys, "layouts/*.html"); len(layouts) > 0 {
+		return nil, fmt.Errorf("webui: extending with %s: layouts belong to the renderer being extended", layouts[0])
+	}
 	cfg := &rendererConfig{funcs: maps.Clone(r.funcs)}
 	for _, opt := range opts {
 		opt(cfg)
@@ -148,9 +151,6 @@ func (r *Renderer) Extend(fsys fs.FS, opts ...Option) (*Renderer, error) {
 	}
 	for name, file := range r.pageFrom {
 		child.pageFrom[name] = inherited(file)
-	}
-	if layouts, _ := fs.Glob(fsys, "layouts/*.html"); len(layouts) > 0 {
-		return nil, fmt.Errorf("webui: extending with %s: layouts belong to the renderer being extended", layouts[0])
 	}
 	pages, partials, err := child.add(fsys)
 	if err != nil {
