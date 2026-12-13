@@ -126,6 +126,30 @@ limiter := ratelimit.NewInMemory(ratelimit.Per(100, time.Minute))
 api := r.Group("/api", httpapi.RateLimit(limiter, httpapi.ClientIP))
 ```
 
+## Requests from a browser
+
+A browser sends a service whatever any open page tells it to. Two middlewares refuse the requests the service's own pages didn't make. Neither needs a session or a token, so they also cover a service without a login, where there is no cookie for `SameSite` to protect.
+
+`httpapi.SameOrigin()` refuses a state-changing request (any method but GET, HEAD and OPTIONS) that a browser sent from another origin: 403 `cross_origin_request`. This is the defence against cross-site request forgery. The check is `net/http`'s `CrossOriginProtection`: the browser's `Sec-Fetch-Site` header, or for a browser without it `Origin` compared with `Host`. A request with neither header is not from a browser and passes, so curl and other services are unaffected. Safe methods always pass, so a GET handler must not change state.
+
+`httpapi.AllowedHosts(hosts...)` refuses any request whose `Host` header is not on the list: 403 `host_not_allowed`. This is the defence against DNS rebinding. A page on another site points its own name at `127.0.0.1` or a private address, and the browser then treats the service as that page's origin, free to read and to write. `SameOrigin` can't see it, because to the browser the request is same-origin. The request still carries the attacker's name in `Host`. Each host is written the way a browser sends it, `tool.example.net` or `localhost:8080`, and the check covers every method, since a rebinding page must not read either.
+
+A local tool without a login needs both, on every route, and a listen address that is loopback only:
+
+```go
+if err := httpapi.CheckLoopbackListen(cfg.HTTPAddr); err != nil { // refuses 0.0.0.0, :: and an empty host
+	return err
+}
+_, port, _ := net.SplitHostPort(cfg.HTTPAddr)
+
+r := httpapi.NewRouter()
+r.Use(httpapi.AllowedHosts(httpapi.LoopbackHosts(port)...), httpapi.SameOrigin())
+```
+
+`LoopbackHosts(port)` is `localhost`, `127.0.0.1` and `[::1]` with the port. When the tool listens on port 0, pass the port the listener got, not the configured one.
+
+A service behind a login still wants `SameOrigin` on its cookie-authenticated routes. A JSON API called by other origins on purpose (a separate frontend, with CORS and a bearer token) is the one case that leaves it off.
+
 ## Server-rendered HTML
 
 For an HTML UI on the same router (Go templates + htmx, error *pages* coexisting with the JSON contract), see the [web UI guide](./webui.md).
@@ -154,4 +178,7 @@ r.ServeHTTP(w, req)
 | Business logic in handlers | Handlers bind, call a use-case, respond |
 | Reading `gin.Context` keys for identity | Principal lives in `c.Request.Context()` via the `auth` package |
 | Raw `binding`-less DTO fields | Every input field carries a `binding` tag |
+| A local tool without a login and without `AllowedHosts` + `SameOrigin` | Any page open in the browser can submit its forms, and a rebinding page can read it; install both on the router |
+| A local tool listening on `0.0.0.0` or `:8080` | `CheckLoopbackListen` at startup |
+| A GET handler that changes state | `SameOrigin` passes safe methods; change state only on POST, PUT, PATCH and DELETE |
 | Using `c.ClientIP()` for rate limits or audit behind a proxy without `SetTrustedProxies` | Name the proxies; until then `ClientIP()` is the proxy's address, which is safe but not the client's |
