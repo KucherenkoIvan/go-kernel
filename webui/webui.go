@@ -42,7 +42,7 @@ type Option func(*rendererConfig)
 
 // WithFuncs adds template functions available to all pages and fragments.
 // May be given multiple times; a later function replaces an earlier one of
-// the same name.
+// the same name, the built-in htmxConfig included.
 func WithFuncs(funcs template.FuncMap) Option {
 	return func(c *rendererConfig) { maps.Copy(c.funcs, funcs) }
 }
@@ -50,7 +50,7 @@ func WithFuncs(funcs template.FuncMap) Option {
 // NewRenderer parses templates from fsys (typically an embed.FS, via fs.Sub
 // when the files live under a subdirectory).
 func NewRenderer(fsys fs.FS, opts ...Option) (*Renderer, error) {
-	cfg := &rendererConfig{funcs: template.FuncMap{}}
+	cfg := &rendererConfig{funcs: template.FuncMap{"htmxConfig": HTMXConfig}}
 	for _, opt := range opts {
 		opt(cfg)
 	}
@@ -107,6 +107,8 @@ func (r *Renderer) Render(c *gin.Context, status int, page string, data any) {
 }
 
 // RenderFragment writes a single named partial — the htmx response shape.
+// Both Render and RenderFragment add Vary for the htmx request headers, so
+// a cache never hands a fragment to a request for the page.
 func (r *Renderer) RenderFragment(c *gin.Context, status int, fragment string, data any) {
 	if r.fragments == nil || r.fragments.Lookup(fragment) == nil {
 		httpapi.Fail(c, fmt.Errorf("webui: unknown fragment %q", fragment))
@@ -121,5 +123,6 @@ func (r *Renderer) execute(c *gin.Context, t *template.Template, name string, st
 		httpapi.Fail(c, fmt.Errorf("webui: rendering %s: %w", name, err))
 		return
 	}
+	varyOnHTMX(c)
 	c.Data(status, "text/html; charset=utf-8", buf.Bytes())
 }

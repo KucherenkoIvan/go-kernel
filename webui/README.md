@@ -4,8 +4,12 @@ The HTML presentation kit for Gin: server-rendered pages and htmx fragments over
 
 - `NewRenderer(fs)` — parses `layouts/` + `partials/` + `pages/` from an embed.FS; `Render` (full page through the layout, buffered) and `RenderFragment` (a named partial — the htmx response shape)
 - `ErrorPages(renderer, page, ...)` — group-scoped middleware rendering failures as HTML pages with the same precedence as the JSON side (`HTTPError` → its status, domain errors → 400 or `WithErrorStatus`, everything else masked as 500); the template gets `ErrorPageData{Status, Code, Details, RequestID}`; `/api` keeps JSON untouched
+- A failed htmx action keeps its status and gets the `WithErrorFragment(fragment, target)` partial in a message slot, or without one the error page in place of the body
 - `Static(r, path, fs)` — embedded assets (vendored htmx, css) with cache headers
-- `IsHTMX(c)` / `Redirect(c, location)` — fragment-vs-page decisions and redirects htmx can actually follow
+- `WantsFragment(c)` — the fragment-vs-page decision: an htmx request, except the one that restores history and needs the page; `IsHTMX(c)` only says the request came from htmx
+- `Redirect(c, location)` — a redirect htmx can actually follow
+- `{{htmxConfig}}` in the layout's head — the htmx 2 settings the kit relies on: Back and Forward ask the server, and 4xx/5xx answers are swapped instead of dropped
+- Every rendered answer carries `Vary` for the htmx request headers, so a cache never hands a fragment to a request for the page
 
 ```go
 renderer, _ := webui.NewRenderer(templatesFS)
