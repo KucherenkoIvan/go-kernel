@@ -9,7 +9,7 @@ go-kernel is a personal architecture kernel: one Go module of building blocks (d
 3. **`contracts/gen/` is generated** — never hand-edit. Change protos under `contracts/proto/`, then `make proto`.
 4. **There is no CI — you are the CI.** `make lint` and `make test` must pass before every commit. Run `make integration` when touching anything with an integration surface (postgres, sqlite, kafka, outbox, cache, grpckit) — it needs docker; containers self-provision via testcontainers.
 5. **Docs completeness contract.** Every package has a `README.md` and a guide in `docs/guides/` (code examples + an anti-patterns table); the guide links the package README; the main README links every guide; architecture docs chain via next-links. A change isn't done until the docs match it.
-6. **Versioning.** Conventional commits. Tag releases `v0.MINOR.PATCH`: new API → minor bump, fixes/docs/tooling → patch.
+6. **Versioning.** Conventional commits. Tag releases `v0.MINOR.PATCH`: new API → minor bump, fixes/docs/tooling → patch. A minor release isn't done until [go-tinycore-template](https://github.com/KucherenkoIvan/go-tinycore-template) is bumped to it and passes its own `make lint` and `make test`: a template behind the kernel costs every new project a migration on day one. If the template fails because of the kernel, the fix is a kernel patch release, not a workaround in the template.
 
 ## Conventions
 

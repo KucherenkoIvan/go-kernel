@@ -17,6 +17,10 @@ import (
 //
 //	sub, _ := fs.Sub(staticFS, "static")
 //	webui.Static(r, "/static", sub)
+//
+// Deprecated: the URLs don't change with the files and are cached for an
+// hour, so after an upgrade a browser runs the new HTML against the old CSS
+// and JS. Use Assets.
 func Static(r gin.IRouter, relativePath string, fsys fs.FS) {
 	group := r.Group(relativePath, func(c *gin.Context) {
 		c.Header("Cache-Control", "public, max-age=3600")

@@ -235,3 +235,26 @@ func TestAuthMiddleware_Pattern(t *testing.T) {
 		t.Fatalf("with token: got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// An htmx page configured to show error answers parses them as HTML, even
+// JSON ones. The error body must not carry markup a domain error's details
+// brought in from user input.
+func TestErrorBody_EscapesMarkupInDetails(t *testing.T) {
+	r := httpapi.NewRouter(httpapi.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+	r.GET("/markup", func(c *gin.Context) {
+		httpapi.Fail(c, &quotaExceededError{limit: `<img src=x onerror=alert(1)>&<script>`})
+	})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/markup", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d", w.Code)
+	}
+	if body := w.Body.String(); strings.ContainsAny(body, "<>&") {
+		t.Fatalf("the error body carries raw markup: %s", body)
+	}
+	var resp httpapi.ErrorResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Error.Details["limit"] != `<img src=x onerror=alert(1)>&<script>` {
+		t.Fatalf("the detail didn't survive the escaping: %v %q", err, resp.Error.Details["limit"])
+	}
+}
