@@ -77,7 +77,7 @@ We use the `CQRS` pattern — reads and writes are separated. Use-cases consist 
 
 ### Command
 
-A synchronous state-change request. Loads the aggregate from the repository, calls business methods, saves, and publishes events. All work happens within one transaction.
+A synchronous state-change request. Loads the aggregate from the repository, calls business methods, saves, and publishes events when the feature has any ([Events are optional](#events-are-optional)). All work happens within one transaction.
 
 ```go
 type UseCouponCommand struct {
@@ -163,12 +163,6 @@ func (p *CouponLogsProjector) Handle(ctx context.Context, events []domain.Coupon
 
 **Important:** a projector works only with read-models. If you need reactive logic where an event triggers another command — use a policy.
 
-### Events are optional
-
-Events exist for their consumers: a projector that keeps a read-model, a policy that reacts, another service. A feature adds them when the first consumer appears. Until then its aggregates record no events, it has no event producer port, its commands end at `Save`, and the composition root wires no publisher. A local tool with one process and one user often never needs them.
-
-Adding them later is a local change: `PushEvent` in the aggregate method, the port, one `Publish` call in the command, and the publisher in the composition root. Events that nothing reads cost that code now and tell a reader of the service about reactions that don't exist.
-
 > How events actually reach policies and projectors (in-process channel publisher now, transactional outbox later) is the adapter's concern — see the [events guide](../guides/events.md).
 
 
@@ -195,6 +189,12 @@ func (p *CouponUsedNotificationPolicy) Handle(ctx context.Context, event domain.
 	})
 }
 ```
+
+## Events are optional
+
+Events exist for their consumers: a projector that keeps a read-model, a policy that reacts, another service. A feature adds them when the first consumer appears. Until then its aggregates record no events, it has no event producer port, its commands end at `Save`, and the composition root wires no publisher. A local tool with one process and one user often never needs them.
+
+Adding them later is a local change: `PushEvent` in the aggregate method, the port, one `Publish` call in the command, and the publisher in the composition root. Events that nothing reads cost that code now and tell a reader of the service about reactions that don't exist.
 
 ---
 

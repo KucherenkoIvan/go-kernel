@@ -89,6 +89,19 @@ func TestLoopbackHosts(t *testing.T) {
 	}
 }
 
+func TestLoopbackHosts_PanicsWithoutARealPort(t *testing.T) {
+	for _, port := range []string{"", "0"} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("port %q was accepted", port)
+				}
+			}()
+			httpapi.LoopbackHosts(port)
+		}()
+	}
+}
+
 func TestSameOrigin(t *testing.T) {
 	r := guardedRouter(httpapi.SameOrigin())
 	const host = "localhost:8080"

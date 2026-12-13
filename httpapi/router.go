@@ -47,7 +47,8 @@ func WithErrorStatus(domainCode string, status int) RouterOption {
 }
 
 // WithAllowedHosts installs AllowedHosts in the standard chain, so it
-// covers every route of the router, the unknown ones included.
+// covers every route of the router, the unknown ones included. NewRouter
+// panics without hosts, as AllowedHosts does.
 func WithAllowedHosts(hosts ...string) RouterOption {
 	return func(c *routerConfig) { c.checkHosts, c.allowedHosts = true, hosts }
 }

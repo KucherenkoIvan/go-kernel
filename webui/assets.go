@@ -39,9 +39,10 @@ type Assets struct {
 }
 
 // NewAssets hashes every file in fsys, once: the files must not change
-// while the app runs, which holds for an embed.FS. urlPrefix is the URL path the files
-// are served under, "/static"; Mount registers it and URL builds on it. It
-// can't be the root: Mount takes every GET under the prefix.
+// while the app runs, which holds for an embed.FS. urlPrefix is the URL
+// path the files are served under, "/static"; Mount registers it and URL
+// builds on it. It can't be the root: Mount takes every GET under the
+// prefix.
 func NewAssets(fsys fs.FS, urlPrefix string) (*Assets, error) {
 	a := &Assets{
 		fsys:   fsys,
@@ -89,8 +90,9 @@ func (a *Assets) URL(name string) (string, error) {
 	return u.String(), nil
 }
 
-// Mount serves the files under the URL prefix. Mount it on the router
-// itself: on a group with a path of its own the URLs would not match.
+// Mount serves the files under the URL prefix. It takes the router itself
+// and panics on a group with a path of its own, where the files would be
+// served under URLs that Assets.URL doesn't produce.
 //
 // A versioned URL is answered with a year of immutable caching: the URL
 // changes with the content, so the browser never asks again. A file asked
@@ -99,6 +101,9 @@ func (a *Assets) URL(name string) (string, error) {
 // revalidates every time and gets a 304 until the file changes. Only files
 // are served: a directory answers 404.
 func (a *Assets) Mount(r gin.IRouter) {
+	if g, ok := r.(interface{ BasePath() string }); ok && g.BasePath() != "/" {
+		panic(fmt.Sprintf("webui: Assets.Mount on a group with the path %q: mount on the router itself", g.BasePath()))
+	}
 	serve := func(c *gin.Context) {
 		name := strings.TrimPrefix(c.Param("filepath"), "/")
 		hash, ok := a.hashes[name]
@@ -127,23 +132,18 @@ func (a *Assets) Mount(r gin.IRouter) {
 	group.HEAD("/*filepath", serve)
 }
 
-type readSeekCloser interface {
-	io.ReadSeeker
-	io.Closer
-}
-
 type bytesFile struct{ *bytes.Reader }
 
 func (bytesFile) Close() error { return nil }
 
 // open returns the file for http.ServeContent, which needs to seek. Files
 // of embed.FS can; a file of an fs.FS that can't is read into memory.
-func (a *Assets) open(name string) (readSeekCloser, error) {
+func (a *Assets) open(name string) (io.ReadSeekCloser, error) {
 	f, err := a.fsys.Open(name)
 	if err != nil {
 		return nil, err
 	}
-	if seeker, ok := f.(readSeekCloser); ok {
+	if seeker, ok := f.(io.ReadSeekCloser); ok {
 		return seeker, nil
 	}
 	defer func() { _ = f.Close() }()

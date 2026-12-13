@@ -125,6 +125,17 @@ func TestAssets_Serving(t *testing.T) {
 	})
 }
 
+func TestAssets_MountOnAGroupWithAPathPanics(t *testing.T) {
+	r := httpapi.NewRouter(httpapi.WithLogger(discard()))
+	assets := mustAssets(t, assetFiles())
+	defer func() {
+		if recover() == nil {
+			t.Fatal("mounted under /app, where the asset URLs don't point")
+		}
+	}()
+	assets.Mount(r.Group("/app"))
+}
+
 // unseekable hides Seek, as an fs.FS that isn't embed.FS may.
 type unseekable struct{ fs.FS }
 

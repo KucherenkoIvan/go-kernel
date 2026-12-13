@@ -109,7 +109,7 @@ func (c *Coupon) Use() error {
 
 ### Events and the application layer
 
-After the aggregate is saved, the application layer takes the accumulated events and publishes them:
+After the aggregate is saved, the application layer takes the accumulated events and publishes them. A feature whose events nothing consumes yet records and publishes none ([Events are optional](./3-application-layer.md#events-are-optional)):
 
 ```go
 // use-case / command handler

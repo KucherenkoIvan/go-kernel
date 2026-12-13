@@ -148,9 +148,9 @@ r := httpapi.NewRouter(
 )
 ```
 
-The router options put both in the standard chain, so they cover every route, the unknown ones included. `AllowedHosts` and `SameOrigin` are also plain middleware, for a group that needs them when the rest of the router doesn't. Don't install them with a late `r.Use`: gin gives a middleware only to the routes and groups registered after the call, and the earlier ones stay open without any sign of it.
+The router options put both in the standard chain, so they cover every route, the unknown ones included. `AllowedHosts` belongs on the whole router: on some routes only, a rebinding page reads the rest. `SameOrigin` is also useful as plain middleware on a group of cookie-authenticated routes, when the same router serves an API to other origins. Don't install either with a late `r.Use`: gin gives a middleware only to the routes and groups registered after the call, and the earlier ones stay open without any sign of it.
 
-`LoopbackHosts(port)` is `localhost`, `127.0.0.1` and `[::1]` with the port. When the tool listens on port 0, pass the port the listener got, not the configured one. A tool reached under another name or another `127.0.0.0/8` address adds that host to the list.
+`LoopbackHosts(port)` is `localhost`, `127.0.0.1` and `[::1]` with the port. It panics on an empty port and on `0`: when the tool listens on port 0, pass the port the listener got, not the configured one. A tool reached under another name or another `127.0.0.0/8` address adds that host to the list.
 
 `SameOrigin` passes every GET, and browsers let any page open a WebSocket to any origin. A WebSocket endpoint has to check `Origin` itself.
 

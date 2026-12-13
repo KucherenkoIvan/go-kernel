@@ -33,15 +33,16 @@ A name shared by all pages has one definition. Two layout or partial files that 
 var webFS embed.FS
 
 templates, _ := fs.Sub(webFS, "web")
-renderer, err := webui.NewRenderer(templates, webui.WithAssets(assets)) // webui.WithFuncs(...) for more template funcs
+// assets: see "Static assets" below; webui.WithFuncs(...) adds more template funcs
+renderer, err := webui.NewRenderer(templates, webui.WithAssets(assets))
 ```
 
 ### An app with features: a shell and one folder per feature
 
-The architecture gives each feature its own folder, templates included. The shell (the layout, the error page, the partials every page uses) lives in a shared package and is one renderer. Each feature extends it with its own pages and partials:
+The architecture gives each feature its own folder, templates included. The shell (the layout, the error page, the partials every page uses) is shared infrastructure: it lives under `shared/infra/`, which adapters and `cmd` may import, and is one renderer. Each feature extends it with its own pages and partials:
 
 ```
-internal/shared/web/templates/
+internal/shared/infra/web/templates/
   layouts/base.html
   partials/error_line.html
   pages/error.html
@@ -51,14 +52,14 @@ internal/features/orders/adapters/web/templates/
 ```
 
 ```go
-// shared/web: built once in the composition root
+// shared/infra/web: built once in the composition root
 shell, err := webui.NewRenderer(shellTemplates, webui.WithAssets(assets))
 
 // features/orders/adapters/web: the feature's own renderer
 pages, err := shell.Extend(ordersTemplates) // opts add template funcs for this feature only
 ```
 
-`Extend` returns a new renderer and leaves the shell alone. The feature's pages render inside the shell's layout and can use the shell's partials and functions. Two features can each have a partial named `list`, because neither sees the other's. A feature page named like one of the shell's (`error`), or a feature partial that defines a template the shell already defines, fails `Extend` with an error naming both files.
+`Extend` returns a new renderer and leaves the shell alone. The feature's pages render inside the shell's layout and can use the shell's partials and functions. Layouts stay with the shell: a `layouts/` directory in a feature is an error. Two features can each have a partial named `list`, because neither sees the other's. A feature page named like one of the shell's (`error`), or a feature partial that defines a template the shell already defines, fails `Extend` with an error naming both files.
 
 The shell's own renderer is the one `ErrorPages` gets.
 
@@ -79,12 +80,13 @@ assets.Mount(r) // on the router itself, not on a group with a path
 <script src="{{asset "htmx.min.js"}}"></script>
 ```
 
-`{{asset "app.css"}}` is `/static/app.css?v=<hash of the file>`. The URL changes when the file does, so after an upgrade a browser never runs the new HTML against the CSS and JS of the previous build. With htmx that matters more than a stale stylesheet: new markup that relies on new JS fails without an error.
+`{{asset "app.css"}}` is `/static/app.css?v=<hash of the file>`; Go code gets the same URL from `assets.URL("app.css")`. The URL changes when the file does, so after an upgrade a browser never runs the new HTML against the CSS and JS of the previous build. With htmx that matters more than a stale stylesheet: new markup that relies on new JS fails without an error.
 
 - A versioned URL is served with `Cache-Control: public, max-age=31536000, immutable`.
 - A file asked for without its current hash, such as a font named inside a stylesheet, is served with `no-cache` and an `ETag`. The browser revalidates each time and gets a 304 until the file changes.
 - An unknown name in `{{asset}}` fails the render, so a typo shows up on the first request instead of as a missing file.
 - Only files are served. A directory path answers 404, not a listing of the embedded tree.
+- `Mount` takes the router itself. On a group with a path of its own it panics, because the files would be served under URLs that `{{asset}}` doesn't produce.
 
 `webui.Static` is deprecated: it serves unversioned URLs with an hour of caching.
 
@@ -105,12 +107,12 @@ assets.Mount(r) // on the router itself, not on a group with a path
 </html>{{end}}
 ```
 
-`{{htmxConfig}}` is built into every renderer. It emits the `htmx-config` meta tag with the two htmx 2 defaults a server-rendered app has to change:
+`{{htmxConfig}}` is built into every renderer. It emits the `htmx-config` meta tag with the htmx 2 defaults a server-rendered app has to change:
 
-- `historyCacheSize: 0`. See [Back and forward](#back-and-forward).
+- `historyCacheSize: 0` and `refreshOnHistoryMiss: true`. See [Back and forward](#back-and-forward).
 - `responseHandling` that swaps 4xx and 5xx answers. See [When an action fails](#when-an-action-fails).
 
-An app that writes its own `htmx-config` tag has to keep both.
+An app that writes its own `htmx-config` tag has to keep all three.
 
 ## Pages and fragments (the htmx loop)
 
@@ -137,7 +139,9 @@ web.GET("/items", func(c *gin.Context) {
 
 ## Back and forward
 
-By default htmx keeps snapshots of the pages it replaced and restores them on Back without asking the server. After an edit the snapshot shows the state from before it. `{{htmxConfig}}` turns the snapshots off, and then on Back and Forward htmx asks the server:
+By default htmx keeps snapshots of the pages it replaced and restores them on Back without asking the server. After an edit the snapshot shows the state from before it. `{{htmxConfig}}` turns the snapshots off and tells htmx to reload instead, so on Back and Forward the browser loads the URL from the server like any other navigation: the current state, or the error page when the URL now fails.
+
+Without `refreshOnHistoryMiss` htmx restores the page with a request of its own:
 
 ```
 GET /items?item=42
@@ -145,7 +149,7 @@ HX-Request: true
 HX-History-Restore-Request: true
 ```
 
-htmx puts the answer in place of the whole body, so the handler has to send the page. `WantsFragment` is false for this request, and a handler written with it needs nothing more.
+It puts the answer in place of the whole body, so the handler has to send the page. `WantsFragment` is false for this request, which keeps a handler correct under an app's own htmx config too. htmx shows nothing when that request is answered with an error, which is the other reason the kernel's config reloads.
 
 ## When an action fails
 
@@ -175,7 +179,11 @@ web := r.Group("/", webui.ErrorPages(shell, "error",
 {{define "error_line"}}<p class="error">Not done: {{.Code}}</p>{{end}}
 ```
 
-The fragment replaces the content of `#error` whatever target and swap the failed request had, so the list the form was aiming at stays as it was. Without `WithErrorFragment`, a failed htmx action gets the whole error page in place of the body, as a plain form post would.
+The fragment replaces the content of `#error` whatever target, swap and `hx-select` the failed request had, so the list the form was aiming at stays as it was. Its root has to be an element: text outside one is dropped. Without `WithErrorFragment`, a failed htmx action gets the whole error page in place of the body, as a plain form post would.
+
+`ErrorPages` panics at startup when the renderer has no such page or fragment.
+
+Answers that don't come from `ErrorPages` are JSON, and with `{{htmxConfig}}` htmx puts them into the page as text. Three cases are left: an unknown route (give `r.NoRoute` the middleware, see below), a panic in a handler, and a 403 from the origin guards.
 
 ## A worked example: a form, a refusal at its field, a swap
 
@@ -237,7 +245,7 @@ The error page and the error fragment receive `webui.ErrorPageData{Status, Code,
 
 An unknown URL is answered by the router, not by the group, so it gets `httpapi`'s JSON `404 not_found`. For an HTML page there, set `r.NoRoute` to the `ErrorPages` middleware followed by a handler that fails with `httpapi.NotFound`.
 
-Known gap, accepted for now: a **panic** in a web handler is recovered by the global chain and produces a JSON 500, not an error page. Rare enough to live with; revisit if it ever matters.
+Known gap, accepted for now: a **panic** in a web handler is recovered by the global chain and produces a JSON 500, not an error page. An htmx action then shows that JSON as text in its target. Rare enough to live with; revisit if it ever matters.
 
 ## Security
 
@@ -282,6 +290,7 @@ Server push (htmx's SSE extension over domain events) is deliberately not built 
 | Web routes outside the `ErrorPages` group | Users see JSON errors on HTML pages |
 | `IsHTMX` to choose between a fragment and the page | `WantsFragment`: htmx asks for the full page when it restores history |
 | A layout without `{{htmxConfig}}` | htmx drops 4xx and 5xx answers and restores stale snapshots on Back; put it in the head, before the htmx script |
+| An error fragment that is bare text | Give it an element as its root, or htmx drops it |
 | A refusal answered with 200 and an error inside | The truthful status; the form fragment for a refusal the user can fix, `httpapi.Fail` for the rest |
 | A hard-coded `/static/app.css` in a template | `{{asset "app.css"}}`, or browsers keep the old file after an upgrade |
 | One template directory for every feature, or a hand-merged file system | A shell renderer and `shell.Extend(featureFS)` per feature |

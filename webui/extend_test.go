@@ -131,6 +131,11 @@ func TestExtend_Clashes(t *testing.T) {
 			[]string{`template "title"`, "the extended renderer's layouts/base.html", "partials/title.html"},
 		},
 		{
+			"a layout in a feature",
+			fstest.MapFS{"layouts/wide.html": file(`{{define "wide"}}w{{end}}`), "pages/p.html": file(`p`)},
+			[]string{"layouts/wide.html", "layouts belong to the renderer being extended"},
+		},
+		{
 			"nothing to add",
 			fstest.MapFS{"templates/pages/p.html": file(`p`)},
 			[]string{"wrong fs.Sub path"},

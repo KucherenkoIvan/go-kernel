@@ -26,9 +26,10 @@ import (
 //		httpapi.WithSameOrigin(),
 //	)
 //
-// Prefer the router options to r.Use: gin gives a middleware only to the
-// routes and groups registered after the Use call, so a late r.Use leaves
-// the earlier routes open without any sign of it.
+// Use the router option, not r.Use and not a group: the check has to cover
+// every route, and gin gives a middleware only to the routes and groups
+// registered after the Use call, so a late r.Use leaves the earlier routes
+// open without any sign of it.
 //
 // It panics without hosts: a list that allows nothing is a wiring mistake.
 func AllowedHosts(hosts ...string) gin.HandlerFunc {
@@ -61,8 +62,9 @@ func AllowedHosts(hosts ...string) gin.HandlerFunc {
 // pass, so a GET handler must not change state, and a WebSocket endpoint
 // (a GET that browsers allow across origins) needs its own Origin check.
 //
-// For the whole router use WithSameOrigin; as a middleware it covers only
-// the routes registered after it.
+// For the whole router use WithSameOrigin. As a middleware it covers only
+// the routes registered after it, which suits a group of cookie-
+// authenticated routes on a router that also serves other origins.
 func SameOrigin() gin.HandlerFunc {
 	protection := http.NewCrossOriginProtection()
 	return func(c *gin.Context) {
@@ -79,7 +81,14 @@ func SameOrigin() gin.HandlerFunc {
 // port, and without it for port 80 or 443. It is the AllowedHosts list for
 // a local tool. A tool reached under another name or another 127.0.0.0/8
 // address adds that host to the list itself.
+//
+// It panics on an empty port and on "0": no browser sends those, so the
+// list would refuse every request. A tool listening on port 0 passes the
+// port its listener got.
 func LoopbackHosts(port string) []string {
+	if port == "" || port == "0" {
+		panic(fmt.Sprintf("httpapi: LoopbackHosts needs the port the service listens on, got %q", port))
+	}
 	names := []string{"localhost", "127.0.0.1", "[::1]"}
 	hosts := make([]string, 0, 2*len(names))
 	for _, name := range names {

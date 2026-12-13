@@ -74,8 +74,19 @@ func WithFuncs(funcs template.FuncMap) Option {
 // files that define the same template are an error naming both, where
 // html/template would silently keep the last. Pages are exempt, since
 // overriding a layout's block is what a page does.
+//
+// Every renderer has the template function htmxConfig, for the layout's
+// head before the htmx script:
+//
+//	<head>{{htmxConfig}}<script src="{{asset "htmx.min.js"}}"></script></head>
+//
+// It emits the htmx-config meta tag that makes htmx 2 load the page from
+// the server on Back and Forward instead of restoring its own snapshot,
+// and swap 4xx and 5xx answers instead of dropping them. ErrorPages relies
+// on the second. An app that writes its own htmx-config tag has to keep
+// both.
 func NewRenderer(fsys fs.FS, opts ...Option) (*Renderer, error) {
-	cfg := &rendererConfig{funcs: template.FuncMap{"htmxConfig": HTMXConfig}}
+	cfg := &rendererConfig{funcs: template.FuncMap{"htmxConfig": htmxConfig}}
 	for _, opt := range opts {
 		opt(cfg)
 	}
@@ -97,7 +108,8 @@ func NewRenderer(fsys fs.FS, opts ...Option) (*Renderer, error) {
 }
 
 // Extend returns a renderer for one feature: everything the receiver has,
-// plus the pages/*.html and partials/*.html in fsys. The receiver is the
+// plus the pages/*.html and partials/*.html in fsys (layouts stay with the
+// shell: a layouts/ directory in fsys is an error). The receiver is the
 // shell (the layout, the error page, the partials every page uses) and is
 // not changed, so each feature keeps its templates in its own folder and
 // its partial names to itself:
@@ -136,6 +148,9 @@ func (r *Renderer) Extend(fsys fs.FS, opts ...Option) (*Renderer, error) {
 	}
 	for name, file := range r.pageFrom {
 		child.pageFrom[name] = inherited(file)
+	}
+	if layouts, _ := fs.Glob(fsys, "layouts/*.html"); len(layouts) > 0 {
+		return nil, fmt.Errorf("webui: extending with %s: layouts belong to the renderer being extended", layouts[0])
 	}
 	pages, partials, err := child.add(fsys)
 	if err != nil {
@@ -238,6 +253,12 @@ func definedIn(file string, src []byte, funcs template.FuncMap) ([]string, error
 	return names, nil
 }
 
+func (r *Renderer) hasPage(page string) bool { return r.pages[page] != nil }
+
+func (r *Renderer) hasFragment(fragment string) bool {
+	return r.fragments != nil && r.fragments.Lookup(fragment) != nil
+}
+
 // Render writes a full page: the "base" layout template when layouts exist,
 // the page's own template otherwise. Output is buffered — a template error
 // becomes a proper error response, never a half-written page.
@@ -264,7 +285,7 @@ func (r *Renderer) Render(c *gin.Context, status int, page string, data any) {
 // Both Render and RenderFragment add Vary for the htmx request headers, so
 // a cache never hands a fragment to a request for the page.
 func (r *Renderer) RenderFragment(c *gin.Context, status int, fragment string, data any) {
-	if r.fragments == nil || r.fragments.Lookup(fragment) == nil {
+	if !r.hasFragment(fragment) {
 		httpapi.Fail(c, fmt.Errorf("webui: unknown fragment %q", fragment))
 		return
 	}

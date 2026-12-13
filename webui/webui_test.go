@@ -357,12 +357,16 @@ func TestErrorPages_HTMXAction(t *testing.T) {
 		if w.Header().Get("HX-Retarget") != "#error" || w.Header().Get("HX-Reswap") != "innerHTML" {
 			t.Fatalf("retarget %q reswap %q", w.Header().Get("HX-Retarget"), w.Header().Get("HX-Reswap"))
 		}
+		// an hx-select the failed element inherits must not filter the error out
+		if w.Header().Get("HX-Reselect") == "" {
+			t.Error("no HX-Reselect on the error fragment")
+		}
 
 		// a plain request, a history restore and a boosted navigation still
 		// get the page, untargeted
 		for _, header := range []map[string]string{nil, restore, boosted} {
 			w := do(r, "POST", "/use", header)
-			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "<html>") || w.Header().Get("HX-Retarget") != "" {
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "<html>") || w.Header().Get("HX-Retarget") != "" || w.Header().Get("HX-Reselect") != "" {
 				t.Fatalf("%v: got %d %q retarget %q", header, w.Code, w.Body.String(), w.Header().Get("HX-Retarget"))
 			}
 		}
@@ -381,28 +385,56 @@ func TestErrorPages_HTMXAction(t *testing.T) {
 	})
 }
 
-// When the error fragment itself can't render, the JSON middleware answers,
-// and that answer must not carry the fragment's target.
-func TestErrorPages_RenderFailureLeavesNoHTMXHeaders(t *testing.T) {
-	for _, opts := range [][]webui.ErrorPagesOption{
-		{webui.WithErrorFragment("no_such_partial", "#error")},
-		nil,
+// When the error answer itself can't render, the JSON middleware answers,
+// and htmx must not put that answer anywhere on the page.
+func TestErrorPages_RenderFailureIsNotSwapped(t *testing.T) {
+	broken := fstest.MapFS{
+		"partials/broken_line.html": &fstest.MapFile{Data: []byte(`{{define "broken_line"}}{{.NoSuchField}}{{end}}`)},
+		"pages/error.html":          &fstest.MapFile{Data: []byte(`{{.NoSuchField}}`)},
+	}
+	for _, tc := range []struct {
+		name string
+		opts []webui.ErrorPagesOption
+	}{
+		{"the error fragment fails", []webui.ErrorPagesOption{webui.WithErrorFragment("broken_line", "#error")}},
+		{"the error page fails", nil},
 	} {
-		r, renderer := setup(t)
-		page := "error"
-		if opts == nil {
-			page = "no_such_page"
+		renderer, err := webui.NewRenderer(broken)
+		if err != nil {
+			t.Fatal(err)
 		}
-		r.Group("/", webui.ErrorPages(renderer, page, append(opts, webui.WithLogger(discard()))...)).
+		r := httpapi.NewRouter(httpapi.WithLogger(discard()))
+		r.Group("/", webui.ErrorPages(renderer, "error", append(tc.opts, webui.WithLogger(discard()))...)).
 			POST("/use", func(c *gin.Context) { httpapi.Fail(c, &couponExhaustedError{}) })
 
 		w := do(r, "POST", "/use", map[string]string{"HX-Request": "true"})
 		if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "internal_error") {
-			t.Fatalf("got %d %q, want the masked JSON 500", w.Code, w.Body.String())
+			t.Fatalf("%s: got %d %q, want the masked JSON 500", tc.name, w.Code, w.Body.String())
 		}
-		if w.Header().Get("HX-Retarget") != "" || w.Header().Get("HX-Reswap") != "" {
-			t.Errorf("the JSON answer kept retarget %q reswap %q", w.Header().Get("HX-Retarget"), w.Header().Get("HX-Reswap"))
+		if w.Header().Get("HX-Retarget") != "" || w.Header().Get("HX-Reselect") != "" || w.Header().Get("HX-Reswap") != "none" {
+			t.Errorf("%s: retarget %q reselect %q reswap %q, want only reswap none",
+				tc.name, w.Header().Get("HX-Retarget"), w.Header().Get("HX-Reselect"), w.Header().Get("HX-Reswap"))
 		}
+	}
+}
+
+// A mistyped page or fragment name is a wiring mistake: it fails at
+// startup, not on the first error a user runs into.
+func TestErrorPages_UnknownNamesPanic(t *testing.T) {
+	_, renderer := setup(t)
+	for name, build := range map[string]func(){
+		"unknown page":     func() { webui.ErrorPages(renderer, "no_such_page") },
+		"unknown fragment": func() { webui.ErrorPages(renderer, "error", webui.WithErrorFragment("no_such_partial", "#error")) },
+		"empty fragment":   func() { webui.WithErrorFragment("", "#error") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: accepted", name)
+				}
+			}()
+			build()
+		}()
 	}
 }
 
@@ -422,8 +454,9 @@ func TestHTMXConfig_TemplateFunc(t *testing.T) {
 		t.Fatalf("got %q, want the meta tag unescaped", body)
 	}
 	var cfg struct {
-		HistoryCacheSize *int `json:"historyCacheSize"`
-		ResponseHandling []struct {
+		HistoryCacheSize     *int `json:"historyCacheSize"`
+		RefreshOnHistoryMiss bool `json:"refreshOnHistoryMiss"`
+		ResponseHandling     []struct {
 			Code string `json:"code"`
 			Swap bool   `json:"swap"`
 		} `json:"responseHandling"`
@@ -431,8 +464,8 @@ func TestHTMXConfig_TemplateFunc(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSuffix(strings.TrimPrefix(body, open), end)), &cfg); err != nil {
 		t.Fatalf("the content is not JSON: %v", err)
 	}
-	if cfg.HistoryCacheSize == nil || *cfg.HistoryCacheSize != 0 {
-		t.Errorf("historyCacheSize = %v, want 0", cfg.HistoryCacheSize)
+	if cfg.HistoryCacheSize == nil || *cfg.HistoryCacheSize != 0 || !cfg.RefreshOnHistoryMiss {
+		t.Errorf("historyCacheSize = %v, refreshOnHistoryMiss = %t, want 0 and true", cfg.HistoryCacheSize, cfg.RefreshOnHistoryMiss)
 	}
 	swaps := map[string]bool{}
 	for _, h := range cfg.ResponseHandling {

@@ -71,23 +71,20 @@ func varyOnHTMX(c *gin.Context) {
 	}
 }
 
-// htmxConfigMeta sets the two htmx 2 defaults that a server-rendered app
-// has to change. historyCacheSize 0: htmx keeps no page snapshots, so Back
-// and Forward ask the server and never show a page from before an edit.
+// htmxConfigMeta sets the htmx 2 defaults that a server-rendered app has
+// to change.
+//
+// historyCacheSize 0 with refreshOnHistoryMiss: htmx keeps no page
+// snapshots, and on Back and Forward the browser loads the page from the
+// server again. A snapshot would show the page from before an edit, and
+// htmx's own restore request shows nothing when the page answers with an
+// error.
+//
 // responseHandling: htmx swaps 4xx and 5xx answers too, where by default it
 // drops them and a refused action shows the user nothing.
-const htmxConfigMeta = `<meta name="htmx-config" content='{"historyCacheSize":0,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>`
+const htmxConfigMeta = `<meta name="htmx-config" content='{"historyCacheSize":0,"refreshOnHistoryMiss":true,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>`
 
-// HTMXConfig returns the htmx-config meta tag for the layout's head, before
-// the htmx script. Every renderer has it as the template function
-// htmxConfig:
-//
-//	<head>{{htmxConfig}}<script src="{{asset "htmx.min.js"}}"></script></head>
-//
-// It makes htmx 2 ask the server on Back and Forward instead of restoring
-// its own snapshot, and swap error answers instead of dropping them.
-// ErrorPages relies on the second. An app that writes its own htmx-config
-// tag has to keep both settings.
-func HTMXConfig() template.HTML {
+// htmxConfig is the template function of the same name (see NewRenderer).
+func htmxConfig() template.HTML {
 	return htmxConfigMeta
 }
