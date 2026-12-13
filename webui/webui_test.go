@@ -182,7 +182,7 @@ func TestErrorPages_CoexistWithJSON(t *testing.T) {
 func TestStatic(t *testing.T) {
 	r, _ := setup(t)
 	assets := fstest.MapFS{"htmx.min.js": &fstest.MapFile{Data: []byte("/*htmx*/")}}
-	webui.Static(r, "/static", assets)
+	webui.Static(r, "/static", assets) //nolint:staticcheck // deprecated, still covered
 
 	w := do(r, "GET", "/static/htmx.min.js", nil)
 	if w.Code != 200 || w.Body.String() != "/*htmx*/" || w.Header().Get("Cache-Control") == "" {
@@ -196,7 +196,7 @@ func TestStatic_NoDirectoryListing(t *testing.T) {
 		"app.css":            &fstest.MapFile{Data: []byte("a{}")},
 		"vendor/htmx.min.js": &fstest.MapFile{Data: []byte("/*htmx*/")},
 	}
-	webui.Static(r, "/static", assets)
+	webui.Static(r, "/static", assets) //nolint:staticcheck // deprecated, still covered
 
 	for _, dir := range []string{"/static/", "/static/vendor/"} {
 		if w := do(r, "GET", dir, nil); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "htmx") {
