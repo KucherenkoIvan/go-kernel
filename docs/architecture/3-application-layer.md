@@ -8,7 +8,7 @@ Interfaces defining the contracts for interacting with infrastructure. The appli
 
 - **Repository** — saving and loading aggregates. Works with the aggregate, takes `Transaction` as the first argument after `ctx`. One repository per aggregate.
 - **Reader** — reading and writing read-models. Takes `Transaction` as the first argument after `ctx`. Used in queries for reading and in projectors for updating projections.
-- **Event Producer** — publishing domain events. Takes `Transaction` as the first argument after `ctx`, so that writing events is atomic with saving the aggregate (outbox pattern).
+- **Event Producer** — publishing domain events. Takes `Transaction` as the first argument after `ctx`, so that writing events is atomic with saving the aggregate (outbox pattern). A feature has one only when something consumes its events (see [Events are optional](#events-are-optional)).
 - **Gateway** — any other kind of port describing an external dependency, when it does not fit the standard kinds above.
 
 ```go
@@ -162,6 +162,12 @@ func (p *CouponLogsProjector) Handle(ctx context.Context, events []domain.Coupon
 ```
 
 **Important:** a projector works only with read-models. If you need reactive logic where an event triggers another command — use a policy.
+
+### Events are optional
+
+Events exist for their consumers: a projector that keeps a read-model, a policy that reacts, another service. A feature adds them when the first consumer appears. Until then its aggregates record no events, it has no event producer port, its commands end at `Save`, and the composition root wires no publisher. A local tool with one process and one user often never needs them.
+
+Adding them later is a local change: `PushEvent` in the aggregate method, the port, one `Publish` call in the command, and the publisher in the composition root. Events that nothing reads cost that code now and tell a reader of the service about reactions that don't exist.
 
 > How events actually reach policies and projectors (in-process channel publisher now, transactional outbox later) is the adapter's concern — see the [events guide](../guides/events.md).
 
