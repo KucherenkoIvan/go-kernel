@@ -3,10 +3,10 @@ package webui
 import (
 	"html/template"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/KucherenkoIvan/go-kernel/httpapi"
 )
 
 const (
@@ -57,22 +57,7 @@ func Redirect(c *gin.Context, location string) {
 // headers. One URL answers with a page or with a fragment, and without Vary
 // a browser can show the cached fragment as the whole page on Back.
 func varyOnHTMX(c *gin.Context) {
-	h := c.Writer.Header()
-	var have []string
-	for _, line := range h.Values("Vary") {
-		for name := range strings.SplitSeq(line, ",") {
-			have = append(have, http.CanonicalHeaderKey(strings.TrimSpace(name)))
-		}
-	}
-	var missing []string
-	for _, name := range []string{headerHXRequest, headerHXHistoryRestore, headerHXBoosted} {
-		if !slices.Contains(have, http.CanonicalHeaderKey(name)) {
-			missing = append(missing, name)
-		}
-	}
-	if len(missing) > 0 {
-		h.Add("Vary", strings.Join(missing, ", "))
-	}
+	httpapi.AddVary(c.Writer.Header(), headerHXRequest, headerHXHistoryRestore, headerHXBoosted)
 }
 
 // htmxConfigMeta sets the htmx 2 defaults that a server-rendered app has

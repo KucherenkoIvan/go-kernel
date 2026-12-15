@@ -87,6 +87,8 @@ assets.Mount(r) // on the router itself, not on a group with a path
 - An unknown name in `{{asset}}` fails the render, so a typo shows up on the first request instead of as a missing file.
 - Only files are served. A directory path answers 404, not a listing of the embedded tree.
 - `Mount` takes the router itself. On a group with a path of its own it panics, because the files would be served under URLs that `{{asset}}` doesn't produce.
+- Text files of `httpapi.CompressMinSize` (1 KiB) or more (CSS, JavaScript, SVG, JSON, XML, HTML, source maps, plain text) go out compressed to a browser that accepts it: brotli, else gzip. Each file is compressed once, on its first request, and the result kept, so startup costs nothing and no request compresses twice. Brotli runs at level 9: level 11 is a few percent smaller and about twenty times slower, on the request that waits for it. Each coding has its own `ETag`, and a range request gets a range of the file as written, never of compressed bytes. Fonts and images go out as they are. With `httpapi.WithCompression()` on the router the assets keep their own codings; the middleware passes them through.
+- `webui.NewAssets(static, "/static", webui.WithMinify())` serves CSS and JavaScript minified as well. The files in the tree stay readable, the URL hash is of the file as written, and `*.min.js`, `*.min.css` and files the minifier can't parse are served as written. Minifying saves about a quarter of the compressed size of hand-written CSS and JS; leave it off while debugging in the browser.
 
 `webui.Static` is deprecated: it serves unversioned URLs with an hour of caching.
 

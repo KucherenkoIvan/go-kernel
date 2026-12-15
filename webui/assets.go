@@ -2,17 +2,25 @@ package webui
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/andybalholm/brotli"
 	"github.com/gin-gonic/gin"
+	"github.com/tdewolff/minify/v2"
+	"github.com/tdewolff/minify/v2/css"
+	"github.com/tdewolff/minify/v2/js"
 
 	"github.com/KucherenkoIvan/go-kernel/httpapi"
 )
@@ -32,10 +40,39 @@ import (
 // and in a template:
 //
 //	<link rel="stylesheet" href="{{asset "app.css"}}">
+//
+// Text files (CSS, JavaScript, SVG, JSON, XML, HTML, source maps, plain
+// text) of httpapi.CompressMinSize bytes or more go out compressed to a
+// client that accepts it, brotli before gzip. Each file is compressed
+// once, on its first request, and kept: the app starts as fast as
+// without, and no request compresses anything twice.
 type Assets struct {
 	fsys   fs.FS
 	prefix string
+	minify bool
 	hashes map[string]string
+	texts  map[string]*textAsset
+}
+
+// AssetsOption customizes NewAssets.
+type AssetsOption func(*Assets)
+
+// WithMinify serves CSS and JavaScript minified. The files in the tree stay
+// as written, and the URL hash is of the file as written. Files named
+// *.min.js and *.min.css, and files the minifier can't parse, are served
+// as they are.
+func WithMinify() AssetsOption {
+	return func(a *Assets) { a.minify = true }
+}
+
+// textAsset is a text file as it is served: minified when asked, with
+// its compressed forms when they are smaller.
+type textAsset struct {
+	once   sync.Once
+	err    error
+	plain  []byte
+	gzip   []byte
+	brotli []byte
 }
 
 // NewAssets hashes every file in fsys, once: the files must not change
@@ -43,11 +80,15 @@ type Assets struct {
 // path the files are served under, "/static"; Mount registers it and URL
 // builds on it. It can't be the root: Mount takes every GET under the
 // prefix.
-func NewAssets(fsys fs.FS, urlPrefix string) (*Assets, error) {
+func NewAssets(fsys fs.FS, urlPrefix string, opts ...AssetsOption) (*Assets, error) {
 	a := &Assets{
 		fsys:   fsys,
 		prefix: "/" + strings.Trim(urlPrefix, "/"),
 		hashes: map[string]string{},
+		texts:  map[string]*textAsset{},
+	}
+	for _, opt := range opts {
+		opt(a)
 	}
 	if a.prefix == "/" {
 		return nil, fmt.Errorf("webui: assets need a URL prefix of their own, such as /static")
@@ -66,6 +107,9 @@ func NewAssets(fsys fs.FS, urlPrefix string) (*Assets, error) {
 			return err
 		}
 		a.hashes[name] = hex.EncodeToString(sum.Sum(nil))[:16]
+		if isText(name) {
+			a.texts[name] = &textAsset{}
+		}
 		return nil
 	})
 	if err != nil {
@@ -111,25 +155,150 @@ func (a *Assets) Mount(r gin.IRouter) {
 			httpapi.Fail(c, httpapi.NotFound("not_found"))
 			return
 		}
+		h := c.Writer.Header()
+		etag := `"` + hash
+		if c.Query("v") == hash {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			h.Set("Cache-Control", "no-cache")
+		}
+		if text, ok := a.texts[name]; ok {
+			body, err := a.text(name, text)
+			if err != nil {
+				httpapi.Fail(c, fmt.Errorf("webui: reading asset %s: %w", name, err))
+				return
+			}
+			if ct := mime.TypeByExtension(path.Ext(name)); ct != "" {
+				h.Set("Content-Type", ct)
+			} else {
+				h.Set("Content-Type", http.DetectContentType(body))
+			}
+			if text.gzip != nil || text.brotli != nil {
+				httpapi.AddVary(h, "Accept-Encoding")
+				accept := c.GetHeader("Accept-Encoding")
+				if c.GetHeader("Range") != "" {
+					accept = ""
+				}
+				switch {
+				case text.brotli != nil && httpapi.AcceptsEncoding(accept, "br"):
+					body, etag = text.brotli, etag+"-br"
+					h.Set("Content-Encoding", "br")
+				case text.gzip != nil && httpapi.AcceptsEncoding(accept, "gzip"):
+					body, etag = text.gzip, etag+"-gzip"
+					h.Set("Content-Encoding", "gzip")
+				}
+			}
+			h.Set("ETag", etag+`"`)
+			var w http.ResponseWriter = c.Writer
+			if h.Get("Content-Encoding") != "" {
+				w = noRanges{c.Writer}
+			}
+			http.ServeContent(w, c.Request, name, time.Time{}, bytes.NewReader(body))
+			return
+		}
 		content, err := a.open(name)
 		if err != nil {
 			httpapi.Fail(c, fmt.Errorf("webui: opening asset %s: %w", name, err))
 			return
 		}
 		defer func() { _ = content.Close() }()
-
-		h := c.Writer.Header()
-		h.Set("ETag", `"`+hash+`"`)
-		if c.Query("v") == hash {
-			h.Set("Cache-Control", "public, max-age=31536000, immutable")
-		} else {
-			h.Set("Cache-Control", "no-cache")
-		}
+		h.Set("ETag", etag+`"`)
 		http.ServeContent(c.Writer, c.Request, name, time.Time{}, content)
 	}
 	group := r.Group(a.prefix)
 	group.GET("/*filepath", serve)
 	group.HEAD("/*filepath", serve)
+}
+
+// text prepares a text file once: reads it, minifies it when asked, and
+// keeps the compressed forms that came out smaller.
+func (a *Assets) text(name string, t *textAsset) ([]byte, error) {
+	t.once.Do(func() {
+		src, err := fs.ReadFile(a.fsys, name)
+		if err != nil {
+			t.err = err
+			return
+		}
+		t.plain = src
+		defer func() {
+			if recover() != nil {
+				t.plain, t.gzip, t.brotli = src, nil, nil
+			}
+		}()
+		b := src
+		if a.minify {
+			b = minified(name, b)
+		}
+		t.plain = b
+		if len(b) < httpapi.CompressMinSize {
+			return
+		}
+		var gz bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&gz, gzip.BestCompression)
+		_, _ = zw.Write(b)
+		_ = zw.Close()
+		if gz.Len() < len(b) {
+			t.gzip = gz.Bytes()
+		}
+		var br bytes.Buffer
+		bw := brotli.NewWriterLevel(&br, brotliLevel)
+		_, _ = bw.Write(b)
+		_ = bw.Close()
+		if br.Len() < len(b) {
+			t.brotli = br.Bytes()
+		}
+	})
+	return t.plain, t.err
+}
+
+// brotliLevel trades a few percent of size for speed: level 11 took ~20x
+// as long on a typical app's CSS and JS, on the request that waits for it.
+const brotliLevel = 9
+
+var minifier = func() *minify.M {
+	m := minify.New()
+	m.AddFunc("text/css", css.Minify)
+	m.AddFunc("text/javascript", js.Minify)
+	return m
+}()
+
+// minified returns b minified, or b as it is when it is not CSS or
+// JavaScript, is minified already, or doesn't minify.
+func minified(name string, b []byte) []byte {
+	if strings.HasSuffix(name, ".min.js") || strings.HasSuffix(name, ".min.css") {
+		return b
+	}
+	var mediatype string
+	switch path.Ext(name) {
+	case ".css":
+		mediatype = "text/css"
+	case ".js", ".mjs":
+		mediatype = "text/javascript"
+	default:
+		return b
+	}
+	out, err := minifier.Bytes(mediatype, b)
+	if err != nil {
+		return b
+	}
+	return out
+}
+
+func isText(name string) bool {
+	switch path.Ext(name) {
+	case ".css", ".js", ".mjs", ".svg", ".json", ".txt", ".map", ".xml", ".html":
+		return true
+	}
+	return false
+}
+
+// noRanges keeps http.ServeContent from offering ranges of a compressed
+// form: a range request gets the file as written, a different form.
+type noRanges struct{ http.ResponseWriter }
+
+func (w noRanges) WriteHeader(code int) {
+	w.Header().Del("Accept-Ranges")
+	w.ResponseWriter.WriteHeader(code)
 }
 
 type bytesFile struct{ *bytes.Reader }
