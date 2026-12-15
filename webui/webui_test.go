@@ -312,8 +312,8 @@ func TestRender_VaryOnHTMXHeaders(t *testing.T) {
 		header map[string]string
 		want   []string
 	}{
-		{"/items", nil, []string{"Accept-Encoding, hx-request", "HX-History-Restore-Request, HX-Boosted"}},
-		{"/items", map[string]string{"HX-Request": "true"}, []string{"Accept-Encoding, hx-request", "HX-History-Restore-Request, HX-Boosted"}},
+		{"/items", nil, []string{"Accept-Encoding, hx-request, HX-History-Restore-Request, HX-Boosted"}},
+		{"/items", map[string]string{"HX-Request": "true"}, []string{"Accept-Encoding, hx-request, HX-History-Restore-Request, HX-Boosted"}},
 		{"/go", nil, []string{"HX-Request, HX-History-Restore-Request, HX-Boosted"}},
 	} {
 		got := do(r, "GET", tc.path, tc.header).Header().Values("Vary")

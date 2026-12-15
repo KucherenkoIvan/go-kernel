@@ -26,6 +26,7 @@ type routerConfig struct {
 	checkHosts    bool
 	allowedHosts  []string
 	sameOrigin    bool
+	compress      bool
 }
 
 // RouterOption customizes NewRouter.
@@ -57,6 +58,13 @@ func WithAllowedHosts(hosts ...string) RouterOption {
 // every route of the router.
 func WithSameOrigin() RouterOption {
 	return func(c *routerConfig) { c.sameOrigin = true }
+}
+
+// WithCompression installs Compress in the standard chain, so every
+// answer of the router that is text of 1 KiB or more goes out gzipped to
+// a client that accepts it.
+func WithCompression() RouterOption {
+	return func(c *routerConfig) { c.compress = true }
 }
 
 // NewRouter creates a *gin.Engine with the standard middleware chain
@@ -92,6 +100,9 @@ func NewRouter(opts ...RouterOption) *gin.Engine {
 	// client's X-Forwarded-For at face value. Trust none until the service
 	// names its proxies with r.SetTrustedProxies.
 	_ = r.SetTrustedProxies(nil)
+	if cfg.compress {
+		r.Use(Compress())
+	}
 	r.Use(
 		requestIDMiddleware(),
 		recoveryMiddleware(cfg.logger),

@@ -145,7 +145,7 @@ func RequireRole(role string) gin.HandlerFunc {
 }
 ```
 
-Failures go through `httpapi.Fail` like everywhere else, so auth errors follow the uniform error contract. Third-party Gin middleware (CORS, rate limiting, compression) composes the same way — the kernel imposes nothing beyond the standard chain being first.
+Failures go through `httpapi.Fail` like everywhere else, so auth errors follow the uniform error contract. Third-party Gin middleware (CORS, rate limiting) composes the same way; for compression use `httpapi.WithCompression()` — the kernel imposes nothing beyond the standard chain being first.
 
 ## Identity across service hops
 

@@ -27,7 +27,7 @@ couponHandlers.RegisterRoutes(r.Group("/api"))
 err := httpapi.Run(ctx, r, cfg.HTTPAddr) // serves until ctx cancel, then graceful shutdown
 ```
 
-`NewRouter` returns a plain `*gin.Engine` with the standard middleware chain installed (request-id → recovery → error mapping). From there on it is ordinary Gin — groups, custom middleware, the whole ecosystem.
+`NewRouter` returns a plain `*gin.Engine` with the standard middleware chain installed (request-id → recovery → error mapping, behind `Compress` when the router has `WithCompression()`). From there on it is ordinary Gin — groups, custom middleware, the whole ecosystem.
 
 Two defaults differ from a bare `gin.New()`:
 
@@ -39,6 +39,10 @@ Two defaults differ from a bare `gin.New()`:
 `httpapi.Run(ctx, r, addr)` listens on a TCP address. `httpapi.Serve(ctx, r, lis)` takes a listener the caller opened: a Unix socket, an inherited fd, or a port the OS picked in a test. Both serve until `ctx` is cancelled and then give in-flight requests 10 seconds to finish. Requests still running after that have their connections closed, which cancels their request contexts, and the call returns an error. Handlers must return when their request context is cancelled.
 
 The server limits request headers to 10 seconds and idle keep-alive connections to 2 minutes. It sets no limit on the body or the handler, since uploads and streaming responses need their own. Put those on the route, with `http.MaxBytesReader` and a context deadline.
+
+`httpapi.WithCompression()` gzips every text answer of `CompressMinSize` (1 KiB) or more (HTML, JSON and `+json` types, CSS, JavaScript, SVG, XML, plain text) for a client that accepts gzip. It runs first in the chain, so error answers and the unknown-route 404 are covered too. Answers that already carry a `Content-Encoding` pass through, which is how `webui` assets keep their stored brotli and gzip forms, and so do range requests, event streams, answers without a body and answers under 1 KiB. A gzipped answer's `ETag` becomes weak (`W/"…"`): `If-None-Match` compares weakly, so a handler that answers conditional requests still answers 304. Every answer gets `Vary: Accept-Encoding`, merged into the answer's one `Vary` line. Streaming answers flush through it, gzipped as they go.
+
+The middleware holds the first 1 KiB back to decide, and `c.Writer.Written()` is true from the first write as usual, so code that checks whether a handler answered keeps working. `httpapi.AcceptsEncoding(header, coding)` and `httpapi.AddVary(h, names...)` are the two helpers it uses, exported for handlers that negotiate or vary on their own.
 
 Each feature exposes its routes from the adapter; the composition root mounts them:
 
@@ -185,6 +189,7 @@ r.ServeHTTP(w, req)
 | Reading `gin.Context` keys for identity | Principal lives in `c.Request.Context()` via the `auth` package |
 | Raw `binding`-less DTO fields | Every input field carries a `binding` tag |
 | A local tool without a login and without `WithAllowedHosts` + `WithSameOrigin` | Any page open in the browser can submit its forms, and a rebinding page can read it; give both options to `NewRouter` |
+| `r.Use(httpapi.Compress())`, or a third-party gzip middleware | `httpapi.WithCompression()`: first in the chain, so it covers every route and every error answer, and it leaves `webui`'s stored encodings alone |
 | `r.Use(httpapi.SameOrigin())` after routes are registered | The earlier routes don't get it; use the `NewRouter` options |
 | A local tool listening on `0.0.0.0` or `:8080` | `CheckLoopbackListen` at startup |
 | A GET handler that changes state | `SameOrigin` passes safe methods; change state only on POST, PUT, PATCH and DELETE |
