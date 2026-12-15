@@ -167,6 +167,7 @@ func TestAcceptsEncoding(t *testing.T) {
 		{"gzip, deflate, br, zstd", "gzip", true},
 		{"gzip, deflate, br, zstd", "br", true},
 		{"GZIP", "gzip", true},
+		{"gzip", "Gzip", true},
 		{"gzip;q=0", "gzip", false},
 		{"gzip; q=0.0", "gzip", false},
 		{"gzip;Q=0.000", "gzip", false},
@@ -221,6 +222,35 @@ func TestCompress_WhatTheChainSees(t *testing.T) {
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("status %d, want 405", w.Code)
+		}
+	})
+
+	t.Run("gin's own default bodies still go out", func(t *testing.T) {
+		r := httpapi.NewRouter(httpapi.WithCompression())
+		r.HandleMethodNotAllowed = true
+		r.GET("/x", func(c *gin.Context) {})
+		r.NoRoute(func(c *gin.Context) {})
+		for _, tc := range []struct {
+			method, path string
+			status       int
+			body         string
+		}{
+			{http.MethodPost, "/x", http.StatusMethodNotAllowed, "405 method not allowed"},
+			{http.MethodGet, "/nowhere", http.StatusNotFound, "404 page not found"},
+		} {
+			for _, accept := range []string{"gzip", ""} {
+				req := httptest.NewRequest(tc.method, tc.path, nil)
+				req.Header.Set("Accept-Encoding", accept)
+				w := httptest.NewRecorder()
+				r.ServeHTTP(w, req)
+				h := w.Result().Header
+				if w.Code != tc.status || w.Body.String() != tc.body || !strings.HasPrefix(h.Get("Content-Type"), "text/plain") {
+					t.Errorf("%s %s, Accept-Encoding %q: %d %q, Content-Type %q", tc.method, tc.path, accept, w.Code, w.Body.String(), h.Get("Content-Type"))
+				}
+				if v := h.Values("Vary"); len(v) != 1 || v[0] != "Accept-Encoding" {
+					t.Errorf("%s %s: Vary %q", tc.method, tc.path, v)
+				}
+			}
 		}
 	})
 

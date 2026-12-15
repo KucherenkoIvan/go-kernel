@@ -106,6 +106,13 @@ func TestAssets_Compression(t *testing.T) {
 		}
 	})
 
+	t.Run("a range request gets a range of the file as it is", func(t *testing.T) {
+		w := do(r, "GET", url, map[string]string{"Accept-Encoding": "br, gzip", "Range": "bytes=0-15"})
+		if w.Code != 206 || w.Result().Header.Get("Content-Encoding") != "" || w.Body.String() != css[:16] {
+			t.Errorf("got %d, Content-Encoding %q, %q", w.Code, w.Result().Header.Get("Content-Encoding"), w.Body.String())
+		}
+	})
+
 	t.Run("small files and binary files go out as they are", func(t *testing.T) {
 		for _, name := range []string{"small.css", "font.woff2"} {
 			w := do(r, "GET", mustURL(t, assets, name), map[string]string{"Accept-Encoding": "br, gzip"})

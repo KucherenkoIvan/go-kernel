@@ -176,6 +176,9 @@ func (a *Assets) Mount(r gin.IRouter) {
 			if text.gzip != nil || text.brotli != nil {
 				httpapi.AddVary(h, "Accept-Encoding")
 				accept := c.GetHeader("Accept-Encoding")
+				if c.GetHeader("Range") != "" {
+					accept = ""
+				}
 				switch {
 				case text.brotli != nil && httpapi.AcceptsEncoding(accept, "br"):
 					body, etag = text.brotli, etag+"-br"

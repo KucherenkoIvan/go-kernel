@@ -39,7 +39,10 @@ func Compress() gin.HandlerFunc {
 			allowed:        AcceptsEncoding(c.Request.Header.Get("Accept-Encoding"), "gzip") && c.Request.Header.Get("Range") == "",
 		}
 		c.Writer = w
-		defer w.close()
+		defer func() {
+			w.close()
+			c.Writer = w.ResponseWriter
+		}()
 		c.Next()
 	}
 }
@@ -48,6 +51,7 @@ func Compress() gin.HandlerFunc {
 // named with a q above 0, or not named and covered by "*" with a q above 0.
 // Names compare without case.
 func AcceptsEncoding(header, coding string) bool {
+	coding = strings.ToLower(coding)
 	star := false
 	for _, part := range strings.Split(header, ",") {
 		params := strings.Split(part, ";")
@@ -229,7 +233,18 @@ func (w *gzipWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 // Unwrap lets http.ResponseController reach the connection's writer.
 func (w *gzipWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
+// close finishes the answer. One the handler wrote nothing to stays
+// uncommitted, with its status passed on, so gin can still write its own
+// default body after the chain (405, 404) through the writer Compress
+// puts back.
 func (w *gzipWriter) close() {
+	if !w.decided && !w.wrote {
+		AddVary(w.Header(), "Accept-Encoding")
+		if w.status != 0 {
+			w.ResponseWriter.WriteHeader(w.status)
+		}
+		return
+	}
 	if !w.decided {
 		_ = w.decide(true)
 	}
