@@ -106,6 +106,18 @@ func TestAssets_Compression(t *testing.T) {
 		}
 	})
 
+	t.Run("a compressed answer offers no ranges", func(t *testing.T) {
+		for _, accept := range []string{"br", "gzip"} {
+			w := do(r, "GET", url, map[string]string{"Accept-Encoding": accept})
+			if ar := w.Result().Header.Get("Accept-Ranges"); ar != "" {
+				t.Errorf("%s: Accept-Ranges %q", accept, ar)
+			}
+		}
+		if ar := do(r, "GET", url, nil).Result().Header.Get("Accept-Ranges"); ar != "bytes" {
+			t.Errorf("plain: Accept-Ranges %q, want bytes", ar)
+		}
+	})
+
 	t.Run("a range request gets a range of the file as it is", func(t *testing.T) {
 		w := do(r, "GET", url, map[string]string{"Accept-Encoding": "br, gzip", "Range": "bytes=0-15"})
 		if w.Code != 206 || w.Result().Header.Get("Content-Encoding") != "" || w.Body.String() != css[:16] {

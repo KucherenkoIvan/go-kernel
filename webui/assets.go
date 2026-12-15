@@ -189,7 +189,11 @@ func (a *Assets) Mount(r gin.IRouter) {
 				}
 			}
 			h.Set("ETag", etag+`"`)
-			http.ServeContent(c.Writer, c.Request, name, time.Time{}, bytes.NewReader(body))
+			var w http.ResponseWriter = c.Writer
+			if h.Get("Content-Encoding") != "" {
+				w = noRanges{c.Writer}
+			}
+			http.ServeContent(w, c.Request, name, time.Time{}, bytes.NewReader(body))
 			return
 		}
 		content, err := a.open(name)
@@ -286,6 +290,15 @@ func isText(name string) bool {
 		return true
 	}
 	return false
+}
+
+// noRanges keeps http.ServeContent from offering ranges of a compressed
+// form: a range request gets the file as written, a different form.
+type noRanges struct{ http.ResponseWriter }
+
+func (w noRanges) WriteHeader(code int) {
+	w.Header().Del("Accept-Ranges")
+	w.ResponseWriter.WriteHeader(code)
 }
 
 type bytesFile struct{ *bytes.Reader }
