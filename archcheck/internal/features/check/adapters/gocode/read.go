@@ -41,7 +41,7 @@ func (r *reading) file(file *ast.File) {
 			r.into.Imports = append(r.into.Imports, domain.Import{Path: path, At: r.at(i.Pos())})
 		}
 	}
-	r.ignores(file)
+	r.exceptions(file)
 	for _, d := range file.Decls {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
@@ -73,17 +73,19 @@ func (r *reading) file(file *ast.File) {
 	}
 }
 
-const ignore = "//archcheck:ignore"
-
-// ignores finds the comments that let a finding through. One is for the code in
-// its own line, or else for the next.
-func (r *reading) ignores(file *ast.File) {
-	var all []domain.Ignore
+// exceptions finds the comments for the checker. One is for the code in its own
+// line, or else for the next.
+func (r *reading) exceptions(file *ast.File) {
+	var all []domain.Exception
 	for _, group := range file.Comments {
 		for _, c := range group.List {
-			if text, ok := strings.CutPrefix(c.Text, ignore); ok {
-				rule, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
-				all = append(all, domain.Ignore{Rule: rule, Reason: strings.TrimSpace(reason), At: r.at(c.Pos())})
+			if text, ok := strings.CutPrefix(c.Text, "//archcheck:"); ok {
+				e := domain.Exception{At: r.at(c.Pos())}
+				e.Word, e.Reason = cut(text)
+				if e.Word == domain.Ignore {
+					e.Rule, e.Reason = cut(e.Reason)
+				}
+				all = append(all, e)
 			}
 		}
 	}
@@ -102,12 +104,21 @@ func (r *reading) ignores(file *ast.File) {
 		return true
 	})
 	slices.Sort(code)
-	for _, i := range all {
-		if at, _ := slices.BinarySearch(code, i.At.Line); at < len(code) {
-			i.Line = code[at]
+	for _, e := range all {
+		if at, _ := slices.BinarySearch(code, e.At.Line); at < len(code) {
+			e.Line = code[at]
 		}
-		r.into.Ignores = append(r.into.Ignores, i)
+		if e.At.Line < r.at(file.Package).Line {
+			e.Package = r.into.Path
+		}
+		r.into.Exceptions = append(r.into.Exceptions, e)
 	}
+}
+
+// cut takes the first word off a text.
+func cut(text string) (word, rest string) {
+	word, rest, _ = strings.Cut(strings.TrimSpace(text), " ")
+	return word, strings.TrimSpace(rest)
 }
 
 func (r *reading) signature(f *types.Func) domain.Func {

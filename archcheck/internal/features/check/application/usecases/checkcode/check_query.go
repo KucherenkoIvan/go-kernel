@@ -6,23 +6,14 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/archcheck/internal/features/check/domain"
 )
 
-type CheckQuery struct {
-	code       ports.CodeReader
-	exceptions ports.ExceptionsReader
-}
+type CheckQuery struct{ code ports.CodeReader }
 
-func NewCheckQuery(code ports.CodeReader, exceptions ports.ExceptionsReader) *CheckQuery {
-	return &CheckQuery{code, exceptions}
-}
+func NewCheckQuery(code ports.CodeReader) *CheckQuery { return &CheckQuery{code} }
 
 func (q *CheckQuery) Execute(dir string) ([]domain.Finding, error) {
-	exceptions, err := q.exceptions.Read(dir)
-	if err != nil {
-		return nil, err
-	}
 	code, err := q.code.Read(dir)
 	if err != nil {
 		return nil, err
 	}
-	return domain.Check(code, exceptions), nil
+	return domain.Check(code), nil
 }

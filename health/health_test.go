@@ -236,11 +236,12 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 // turns degraded while the round hangs, and Watch still stops with ctx.
 func TestWatch_ARoundThatHangsTurnsTheReportDegraded(t *testing.T) {
 	health.SetCheckTimeout(t, 20*time.Millisecond)
-	var hang atomic.Bool
-	release := make(chan struct{})
+	var rounds atomic.Int32
+	hanging, release := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	checker := health.NewChecker(health.Check{Name: "postgres", Check: func(context.Context) error {
-		if hang.Load() {
+		if rounds.Add(1) == 2 {
+			close(hanging)
 			<-release // ignores ctx
 		}
 		return nil
@@ -254,9 +255,7 @@ func TestWatch_ARoundThatHangsTurnsTheReportDegraded(t *testing.T) {
 			Logger:   slog.New(slog.NewTextHandler(&syncWriter{w: &bytes.Buffer{}}, nil)),
 		})
 	}()
-	waitFor(t, func() bool { code, _ := probe(t, checker); return code == http.StatusOK })
-
-	hang.Store(true)
+	<-hanging // the first round is done: a probe before that would run the check itself
 	waitFor(t, func() bool { code, _ := probe(t, checker); return code == http.StatusServiceUnavailable })
 	_, report := probe(t, checker)
 	if report.Checks["health-watch"].Status != "down" || report.Checks["postgres"].Status != health.StatusOK {

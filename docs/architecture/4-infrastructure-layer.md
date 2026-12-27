@@ -36,6 +36,8 @@ If it is an integration with an external service — by the name of that integra
 - **Handlers/Controllers** — gRPC, HTTP/webhook, the transport layer; calls use-cases.
 - **Handler/Service/Cron/Something** — any other custom adapter kind that correctly describes its function.
 
+An adapter has error types of its own; it never makes a domain error.
+
 ## Composition Root
 
 `feature.go` — the single place where ports are bound to adapters through constructors. Use-cases are built here as well.

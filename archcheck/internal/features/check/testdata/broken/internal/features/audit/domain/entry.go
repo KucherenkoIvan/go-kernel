@@ -15,5 +15,5 @@ type Ring struct{ *Chain }
 
 type Chain struct{ *Ring }
 
-// NewEntry breaks a rule that the exceptions file takes back for the whole feature.
+// NewEntry breaks a rule that is taken back for the whole feature.
 func NewEntry() *Entry { return &Entry{ddd.NewEntityID()} }

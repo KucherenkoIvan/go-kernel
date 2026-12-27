@@ -1,4 +1,7 @@
 // Package loop owns a port and knows who meets it.
+//
+//archcheck:ports-only logic outside the layers
+//archcheck:ignore logic-reaches-host one about a package outside the layers doesn't hold in them
 package loop
 
 import (
@@ -9,6 +12,7 @@ import (
 
 type Mailer interface{ Mail(text string) error }
 
+//archcheck:ports-only it is no package, want exception-unneeded
 func Run(m Mailer) {
 	if m == nil {
 		m = &smtp.Client{}

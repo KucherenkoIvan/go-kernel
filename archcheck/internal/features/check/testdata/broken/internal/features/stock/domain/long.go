@@ -1,4 +1,4 @@
-package domain
+package domain //archcheck:ignore domain-clock this line is not the package, want exception-unneeded
 
 import "github.com/KucherenkoIvan/go-kernel/ddd"
 

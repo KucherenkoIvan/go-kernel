@@ -60,24 +60,22 @@ func featureIn(path string) string {
 	return ""
 }
 
-// settle finds the home of each package. An exception that names a package
-// itself goes before its place in a layer; one that names a folder above it
+// settle finds the home of each package. An exception in a package
+// itself goes before its place in a layer; one in a package above it
 // doesn't, so that a new feature in there is held to all the rules at once.
 func (m *model) settle() {
 	var features []string
 	for _, p := range m.code.Packages {
-		path := m.rel(p.Path)
-		if e, ok := m.exempt(path); ok && e.Where == path {
+		if e, ok := m.exempt(p.Path); ok && e.Package == p.Path {
 			continue
 		}
-		if f := featureIn(path); f != "" && !slices.Contains(features, f) {
+		if f := featureIn(m.rel(p.Path)); f != "" && !slices.Contains(features, f) {
 			features = append(features, f)
 		}
 	}
 	for _, p := range m.code.Packages {
-		path := m.rel(p.Path)
-		h := layered(path, p.Program, features)
-		if e, ok := m.exempt(path); ok && (h.layer == noLayer || e.Where == path) {
+		h := layered(m.rel(p.Path), p.Program, features)
+		if e, ok := m.exempt(p.Path); ok && (h.layer == noLayer || e.Package == p.Path) {
 			h = home{layer: exemptLayer}
 		}
 		if _, ok := m.allowed(p.Path); ok && h.layer == noLayer {
@@ -142,7 +140,7 @@ func (m *model) product() {
 			continue
 		}
 		m.packages = append(m.packages, p)
-		if e, ok := m.exempt(m.rel(p.Path)); ok && m.homes[p.Path].layer == exemptLayer {
+		if e, ok := m.exempt(p.Path); ok && m.homes[p.Path].layer == exemptLayer {
 			m.needed[e] = true
 		}
 	}

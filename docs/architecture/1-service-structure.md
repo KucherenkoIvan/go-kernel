@@ -110,6 +110,8 @@ internal/features/<feature>/
       epingrid_gateway.go
 ```
 
+A program with only one feature may keep it outside `internal/features/`, in any folder of `internal/` that holds `domain/` and `application/`.
+
 > **Note on packages:** unlike the original layout, `domain/` is a single Go package with files grouped by kind (`*_aggregate.go`, `*_vo.go`, `events.go`, …), not sub-packages. Domain types reference each other freely, and splitting them into sub-packages would create import cycles. `application/ports` and `application/usecases/*` are separate packages — their dependency direction is acyclic by design.
 
 ### Dependency direction

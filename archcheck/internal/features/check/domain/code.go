@@ -23,13 +23,13 @@ type Place struct {
 type Symbol struct{ Package, Name string }
 
 type Package struct {
-	Path    string // for imports
-	Program bool
-	At      Place
-	Imports []Import
-	Types   []Type
-	Funcs   []Func
-	Ignores []Ignore
+	Path       string // for imports
+	Program    bool
+	At         Place
+	Imports    []Import
+	Types      []Type
+	Funcs      []Func
+	Exceptions []Exception
 }
 
 type Import struct {
@@ -95,11 +95,14 @@ type Made struct {
 // Subscription is a handler given to the kernel's events package.
 type Subscription struct{ Events []string } // none: it handles all
 
-// Ignore is a comment that lets one finding through.
-type Ignore struct {
-	Rule, Reason string
-	At           Place
-	Line         int // of the code it is for
+// Exception is a comment that starts with "//archcheck:" and a word.
+type Exception struct {
+	Word    string
+	Rule    string // for the word ignore
+	Reason  string
+	At      Place
+	Line    int    // of the code it is for
+	Package string // the import path, when it is above the package clause
 }
 
 // owner is the type that a method belongs to.

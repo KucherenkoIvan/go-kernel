@@ -11,7 +11,6 @@ type model struct {
 	code       Code
 	exceptions []Exception
 	needed     map[Exception]bool // those that accept something
-	silent     map[Ignore]bool    // those that do too
 	homes      map[string]home    // by import path
 	packages   []*Package         // those that are held to the rules
 
@@ -26,10 +25,13 @@ type model struct {
 }
 
 // Check says where the code leaves the model, except where an exception accepts it.
-func Check(code Code, exceptions []Exception) []Finding {
+func Check(code Code) []Finding {
 	m := &model{
-		code: code, exceptions: exceptions, needed: map[Exception]bool{}, silent: map[Ignore]bool{}, homes: map[string]home{},
+		code: code, needed: map[Exception]bool{}, homes: map[string]home{},
 		types: map[Symbol]Type{}, funcs: map[Symbol][]Func{}, aggregates: map[Symbol]bool{}, entities: map[Symbol]bool{}, adapters: map[Symbol]bool{},
+	}
+	for _, p := range code.Packages {
+		m.exceptions = append(m.exceptions, p.Exceptions...)
 	}
 	m.settle()
 	m.product()
@@ -89,6 +91,10 @@ func (m *model) rel(path string) string {
 	}
 	return strings.TrimPrefix(path, m.code.Module+"/")
 }
+
+// under is about import paths. Nothing is under the module's root package: that
+// would be everything.
+func (m *model) under(path, dir string) bool { return under(m.rel(path), m.rel(dir)) }
 
 func (m *model) layerOf(s Symbol) layer { return m.homes[s.Package].layer }
 
