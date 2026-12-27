@@ -83,5 +83,5 @@ var Rules = []Rule{
 	{boundOutside, "the single place where ports are bound to adapters through constructors.", adaptersPage},
 	{entryPastUseCases, "**Handlers/Controllers** — gRPC, HTTP/webhook, the transport layer; calls use-cases.", adaptersPage},
 
-	{unneeded, "An exception that nothing needs any more is a finding too", guide},
+	{unneeded, "An exception that nothing needs any more is a finding too. So is one without a reason, with a word that doesn't exist, or in a place where it means nothing.", guide},
 }

@@ -3,6 +3,7 @@ package domain
 import (
 	"cmp"
 	"slices"
+	"strings"
 )
 
 // Ignore accepts what one rule finds: in a line, or in a package and what is
@@ -22,7 +23,7 @@ const (
 func (m *model) exempt(path string) (Exception, bool) {
 	var best Exception
 	for _, e := range m.exceptions {
-		if e.Word == portsOnly && under(path, e.Package) && len(e.Package) > len(best.Package) {
+		if e.Word == portsOnly && m.under(path, e.Package) && len(e.Package) > len(best.Package) {
 			best = e
 		}
 	}
@@ -63,10 +64,8 @@ func (m *model) wrong(e Exception) string {
 		return e.Word + " needs a reason"
 	case m.needed[e]:
 		return ""
-	case e.Word == Ignore:
-		return "nothing needs this ignore of " + e.Rule
 	}
-	return "nothing needs " + e.Word + " here"
+	return strings.TrimSpace("nothing needs this " + e.Word + " " + e.Rule)
 }
 
 func (m *model) accepted(f Finding) bool {
@@ -77,7 +76,7 @@ func (m *model) accepted(f Finding) bool {
 		}
 		// One about a package outside the layers stops at them.
 		stops := m.homes[e.Package].layer == exemptLayer && m.homes[f.pkg].layer != exemptLayer
-		if e.At.File == f.At.File && e.Line == f.At.Line || under(f.pkg, e.Package) && !stops {
+		if e.At.File == f.At.File && e.Line == f.At.Line || m.under(f.pkg, e.Package) && !stops {
 			m.needed[e], yes = true, true
 		}
 	}

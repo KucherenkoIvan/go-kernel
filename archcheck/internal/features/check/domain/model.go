@@ -92,6 +92,10 @@ func (m *model) rel(path string) string {
 	return strings.TrimPrefix(path, m.code.Module+"/")
 }
 
+// under is about import paths. Nothing is under the module's root package: that
+// would be everything.
+func (m *model) under(path, dir string) bool { return under(m.rel(path), m.rel(dir)) }
+
 func (m *model) layerOf(s Symbol) layer { return m.homes[s.Package].layer }
 
 func (m *model) name(s Symbol) string { return m.rel(s.Package) + "." + s.Name }
