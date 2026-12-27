@@ -21,14 +21,26 @@ func (m *model) adapterRules(p *Package, h home) {
 
 // importedAdapters: the direction of the layers says it already for what is in one.
 func (m *model) importedAdapters(p *Package) {
-	said := map[string]bool{p.Path: true}
-	for _, i := range p.Imports {
-		met := slices.IndexFunc(m.bindings, func(b Binding) bool { return b.Port.Package == p.Path && b.To.Package == i.Path })
-		if met >= 0 && !said[i.Path] {
-			said[i.Path] = true
-			m.finds(importsAdapter, p, i.At, m.rel(p.Path)+" imports "+m.rel(i.Path)+", which meets its port "+m.bindings[met].Port.Name)
+	said := map[string]bool{}
+	for _, b := range m.portsOf(p) {
+		i := slices.IndexFunc(p.Imports, func(i Import) bool { return i.Path == b.To.Package })
+		if i >= 0 && !said[b.To.Package] {
+			said[b.To.Package] = true
+			m.finds(importsAdapter, p, p.Imports[i].At, m.rel(p.Path)+" imports "+m.rel(b.To.Package)+", which meets its port "+b.Port.Name)
 		}
 	}
+}
+
+// portsOf are the bindings to the ports of a package outside the layers. An
+// interface that is met by logic the package imports is none: that is a way in.
+func (m *model) portsOf(p *Package) []Binding {
+	return slices.DeleteFunc(slices.Clone(m.bindings), func(b Binding) bool {
+		if b.Port.Package != p.Path || b.To.Package == p.Path || !m.own(b.To.Package) {
+			return true
+		}
+		to := slices.IndexFunc(m.packages, func(to *Package) bool { return to.Path == b.To.Package })
+		return to >= 0 && slices.ContainsFunc(p.Imports, func(i Import) bool { return i.Path == b.To.Package }) && len(m.portsOf(m.packages[to])) > 0
+	})
 }
 
 // boundHere looks where a port gets its adapter. An adapter may hand itself over,

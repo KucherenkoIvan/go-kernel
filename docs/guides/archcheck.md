@@ -62,6 +62,7 @@ An exception that nothing needs any more is a finding too, so the list only gets
 - A use-case that makes a domain error counts as judging the aggregate only when the nearest condition reads the aggregate or an entity, or a local variable that was read from one. Through a helper function it goes unnoticed.
 - An event has a handler when some `events.Handler` names it or takes all. When events go through anything but `events.ChannelPublisher`, the rule keeps quiet: the handler may be in another service.
 - Use-cases are told apart by their names.
+- Outside the layers, a package counts as logic when another one meets an interface of its. An interface that is met by logic the package imports is taken for a way in, so a package that imports an adapter with ports of its own goes unnoticed.
 
 ## Anti-patterns
 

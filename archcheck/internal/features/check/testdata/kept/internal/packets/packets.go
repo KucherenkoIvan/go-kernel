@@ -3,4 +3,8 @@ package packets
 
 type Conn interface{ Read() []byte }
 
-func Forward(c Conn) int { return len(c.Read()) }
+type Packets struct{ from Conn }
+
+func New(from Conn) *Packets { return &Packets{from} }
+
+func (p *Packets) Forward() int { return len(p.from.Read()) }

@@ -41,7 +41,7 @@ func (m *model) kindOf(s Symbol) useCaseKind {
 }
 
 func (m *model) applicationRules(p *Package, h home) {
-	if h.layer.logic() || h.layer == exemptLayer && m.ownsPort(p) {
+	if h.layer.logic() || h.layer == exemptLayer && len(m.portsOf(p)) > 0 {
 		m.hostRule(p)
 	}
 	if h.layer == domainLayer || h.layer == useCaseLayer {
@@ -159,12 +159,6 @@ func (m *model) portPlaces(p *Package) {
 			m.finds(portElsewhere, p, t.At, t.Name+" is a port outside application/ports")
 		}
 	}
-}
-
-// ownsPort says whether a package outside the layers is logic: one of its
-// interfaces is met by another package.
-func (m *model) ownsPort(p *Package) bool {
-	return slices.ContainsFunc(m.bindings, func(b Binding) bool { return b.Port.Package == p.Path && m.own(b.To.Package) && b.To.Package != p.Path })
 }
 
 var host = []struct {
