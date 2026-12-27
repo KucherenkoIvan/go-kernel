@@ -102,7 +102,7 @@ type Exception struct {
 	Reason  string
 	At      Place
 	Line    int    // of the code it is for
-	Package string // the import path, when that code is the package clause
+	Package string // the import path, when it is above the package clause
 }
 
 // owner is the type that a method belongs to.

@@ -108,7 +108,7 @@ func (r *reading) exceptions(file *ast.File) {
 		if at, _ := slices.BinarySearch(code, e.At.Line); at < len(code) {
 			e.Line = code[at]
 		}
-		if e.Line == r.at(file.Package).Line {
+		if e.At.Line < r.at(file.Package).Line {
 			e.Package = r.into.Path
 		}
 		r.into.Exceptions = append(r.into.Exceptions, e)
