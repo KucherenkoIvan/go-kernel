@@ -51,10 +51,11 @@ Each guide links its package's readme; each package readme links back.
 - [web UI](docs/guides/webui.md) — `webui` server-rendered HTML + htmx: embedded templates with a renderer per feature, content-hashed assets, HTML error pages coexisting with the JSON contract
 - [middleware & auth](docs/guides/middleware-auth.md) — guards vs gateways, the `auth.Principal` pattern on both transports
 - [requestid](docs/guides/requestid.md) — one request id across every hop (HTTP → gRPC → outbox → Kafka)
+- [archcheck](docs/guides/archcheck.md) — a lint step that says where a service's code leaves the architecture docs
 
 ## Install
 
-Everything is one Go module; packages are subdirectories:
+Everything a service imports is one Go module; packages are subdirectories (`archcheck`, a command, is a module of its own):
 
 ```go
 import "github.com/KucherenkoIvan/go-kernel/ddd"
@@ -76,7 +77,7 @@ No CI by choice — verification is local and encoded in the [Makefile](Makefile
 ```sh
 make tools        # one-time: buf, protoc plugins, golangci-lint; also installs the pinned govulncheck
 make test         # unit tests (integration tests self-skip)
-make lint         # gofmt + go vet + golangci-lint + govulncheck (.golangci.yml)
+make lint         # gofmt + go vet + golangci-lint + archcheck on itself + govulncheck (.golangci.yml)
 make vulncheck    # govulncheck alone: fail on a reachable known vulnerability (needs the network)
 make proto        # regenerate contracts
 make integration  # full suite; postgres/redpanda/redis self-provision via testcontainers

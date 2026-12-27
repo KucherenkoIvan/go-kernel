@@ -18,11 +18,15 @@ help: ## list targets
 
 test: ## unit tests (integration tests self-skip)
 	go test ./...
+	cd archcheck && go test ./...
 
-lint: ## gofmt check + go vet + golangci-lint + govulncheck
+# archcheck is a module of its own, which ./... doesn't enter. It is held to its
+# own rules.
+lint: ## gofmt check + go vet + golangci-lint + archcheck on itself + govulncheck
 	@fmtout=$$(gofmt -l .); if [ -n "$$fmtout" ]; then echo "gofmt needed:"; echo "$$fmtout"; exit 1; fi
 	go vet ./...
 	$(GOBIN)/golangci-lint run ./...
+	cd archcheck && go vet ./... && $(GOBIN)/golangci-lint run ./... && go run ./cmd/archcheck
 	@$(MAKE) --no-print-directory vulncheck
 
 fmt: ## format everything
@@ -33,6 +37,7 @@ fmt: ## format everything
 # vulnerabilities our code can reach, and fails on any reachable one.
 vulncheck: $(GOVULNCHECK_STAMP) ## govulncheck: fail on a known vulnerability in reachable code (needs the network)
 	@$(TOOLS)/govulncheck ./...
+	@cd archcheck && $(TOOLS)/govulncheck ./...
 
 proto: ## lint + regenerate contracts (buf)
 	cd contracts && $(GOBIN)/buf lint && PATH="$(GOBIN):$$PATH" $(GOBIN)/buf generate
