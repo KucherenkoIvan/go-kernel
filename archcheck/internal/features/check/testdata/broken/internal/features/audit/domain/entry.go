@@ -4,6 +4,8 @@ import "github.com/KucherenkoIvan/go-kernel/ddd"
 
 type Entry struct{ id string }
 
+func (e *Entry) Sign() { e.id += "!" }
+
 // Actor is a value.
 type Actor struct{ name string }
 

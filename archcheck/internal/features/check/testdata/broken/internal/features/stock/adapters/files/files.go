@@ -9,6 +9,8 @@ import (
 
 type Stocks struct{}
 
+func Open() (*Stocks, error) { return &Stocks{}, nil }
+
 func (s *Stocks) Get() (*domain.Stock, error) {
 	if _, err := os.Stat("stock.json"); err != nil {
 		return nil, domain.EmptyError{} // want domain-error-in-adapter

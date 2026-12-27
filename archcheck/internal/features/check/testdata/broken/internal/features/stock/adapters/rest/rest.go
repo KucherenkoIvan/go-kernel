@@ -34,6 +34,12 @@ func (h *Handlers) Reset() {
 	h.stocks = &files.Stocks{} // want port-bound-outside-root
 }
 
+func (h *Handlers) Open() error {
+	var err error
+	h.stocks, err = files.Open() // want port-bound-outside-root
+	return err
+}
+
 func (h *Handlers) Let() error {
 	_, err := h.stocks.Get() //archcheck:ignore entry-past-use-cases one place is let through
 	if err != nil {

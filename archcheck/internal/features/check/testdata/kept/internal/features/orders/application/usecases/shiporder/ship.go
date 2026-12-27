@@ -25,6 +25,11 @@ func change(orders ports.OrderRepository, id string, by func(*domain.Order)) err
 	return orders.Save(order)
 }
 
+// String is no use of it.
+func (c *ShipCommand) String() string { return "ship" }
+
+func (p *ShipPolicy) String() string { return "ship when paid" }
+
 type ShipPolicy struct{ ship *ShipCommand }
 
 func NewShipPolicy(ship *ShipCommand) *ShipPolicy { return &ShipPolicy{ship} }

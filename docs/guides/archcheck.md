@@ -49,7 +49,7 @@ aggregate-too-long internal/features/tax: the law has that many cases
 - `domain-may-import` is one package, and nothing under it, that every domain here may import. It needs no other line, and the application may import it then, too.
 - The name of a rule takes back that rule for a package and what is under it. When the package is outside the layers, the line stops at a feature under it.
 
-A single place gets a comment, in its line or above it:
+A single place gets a comment, in its line or above it. It is for what that rule finds in the one line:
 
 ```go
 //archcheck:ignore entry-past-use-cases it prints a constant text
@@ -64,6 +64,8 @@ An exception that nothing needs any more is a finding too, so the list only gets
 - An entity is what an aggregate holds and has an `id` of its own that isn't exported. A value with such a field is taken for one.
 - A handler may call a port of `shared/ports` itself, as one that checks who is asking does.
 - An event has a handler when some `events.Handler` names it or takes all. When events go through anything but `events.ChannelPublisher`, the rule keeps quiet: the handler may be in another service.
+- `fmt.Errorf` with `%w` in the domain passes: whether what it wraps is a domain error isn't known.
+- A policy or a projector that takes any struct passes, since an adapter may have made that of another service's event.
 - Use-cases are told apart by their names.
 - Outside the layers, a package counts as logic when another one meets an interface of its. An interface that is met by logic the package imports is taken for a way in, so a package that imports an adapter with ports of its own goes unnoticed.
 

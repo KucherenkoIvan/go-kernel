@@ -17,6 +17,9 @@ type OrderRepository interface {
 // ErrChanged is what Save says to a use-case that has to react.
 var ErrChanged = errors.New("somebody else saved it first")
 
+// NoteRepository saves what an aggregate gives out for that.
+type NoteRepository interface{ Save(n domain.Note) error }
+
 type OrderReadModel struct{ Of domain.Reference }
 
 type ListReader interface {

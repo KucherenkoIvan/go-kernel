@@ -327,6 +327,10 @@ func (r *reading) bindings(f *domain.Func, n ast.Node, sig *types.Signature) {
 			for i, e := range n.Rhs {
 				r.bind(f, r.info.TypeOf(n.Lhs[i]), e)
 			}
+		} else if all, ok := r.info.TypeOf(n.Rhs[0]).(*types.Tuple); ok {
+			for i, to := range n.Lhs {
+				r.becomes(f, r.info.TypeOf(to), all.At(i).Type(), n.Pos())
+			}
 		}
 	case *ast.ValueSpec:
 		if n.Type != nil {
@@ -380,7 +384,10 @@ func (r *reading) elements(f *domain.Func, lit *ast.CompositeLit) {
 }
 
 func (r *reading) bind(f *domain.Func, to types.Type, e ast.Expr) {
-	value := r.info.TypeOf(e)
+	r.becomes(f, to, r.info.TypeOf(e), e.Pos())
+}
+
+func (r *reading) becomes(f *domain.Func, to, value types.Type, at token.Pos) {
 	if to == nil || value == nil || !types.IsInterface(to) || types.IsInterface(value) {
 		return
 	}
@@ -388,5 +395,5 @@ func (r *reading) bind(f *domain.Func, to types.Type, e ast.Expr) {
 	if port.Name == "" || adapter.Name == "" || !r.own(port.Package) {
 		return
 	}
-	f.Bindings = append(f.Bindings, domain.Binding{Port: port, To: adapter, At: r.at(e.Pos())})
+	f.Bindings = append(f.Bindings, domain.Binding{Port: port, To: adapter, At: r.at(at)})
 }

@@ -83,6 +83,9 @@ func (c *CheckCommand) Execute() error { // want command-without-aggregate
 	return nil
 }
 
+// Recheck isn't called Execute, but does something all the same.
+func (c *CheckCommand) Recheck() int { return int(c.disk.Room()) } // want command-without-aggregate
+
 type Recounter struct{ sync Syncer } // want use-case-without-kind
 
 func NewRecounter(sync Syncer) *Recounter { return &Recounter{sync} }

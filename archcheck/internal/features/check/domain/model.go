@@ -109,13 +109,23 @@ func (m *model) findAggregates(p *Package) {
 			if !strings.HasSuffix(port, "Repository") || !changing.MatchString("."+method) {
 				continue
 			}
-			// It comes first: others say who saves, or when.
-			i := slices.IndexFunc(f.Params, func(s Symbol) bool { return m.layerOf(s) == domainLayer && m.types[s].Struct })
+			// It comes first: others say who saves, or when. A snapshot does nothing.
+			i := slices.IndexFunc(f.Params, func(s Symbol) bool { return m.layerOf(s) == domainLayer && m.types[s].Struct && m.acts(s) })
 			if i >= 0 {
 				m.aggregates[f.Params[i]] = true
 			}
 		}
 	}
+}
+
+// acts says whether a type has methods.
+func (m *model) acts(s Symbol) bool {
+	for name := range m.funcs {
+		if name.owner() == s {
+			return true
+		}
+	}
+	return false
 }
 
 // findEntities takes what an aggregate holds, however deep, and has an id.

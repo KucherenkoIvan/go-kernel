@@ -13,6 +13,9 @@ func (l *Line) check() error {
 	return nil
 }
 
+// Note is a snapshot: everybody may read it.
+type Note struct{ ID, Text string }
+
 // Reference is a value: its id is data.
 type Reference struct{ ID string }
 

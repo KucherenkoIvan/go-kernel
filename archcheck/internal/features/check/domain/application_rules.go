@@ -58,7 +58,9 @@ func (m *model) applicationRules(p *Package, h home) {
 		}
 		if kind := m.kindOf(s); kind != noKind {
 			for _, f := range does {
-				m.kindRules(p, kind, f)
+				if m.handles(f) {
+					m.kindRules(p, kind, f)
+				}
 			}
 		} else if slices.ContainsFunc(t.Fields, func(f Field) bool { return slices.ContainsFunc(f.Types, m.dependency) }) {
 			m.finds(useCaseNoKind, p, t.At, t.Name+" is no ...Command, ...Query, ...Policy or ...Projector")
@@ -72,6 +74,16 @@ func (m *model) applicationRules(p *Package, h home) {
 	}
 }
 
+// handles says whether a method of a use-case is one that is asked for something,
+// and not just there, as a String is.
+func (m *model) handles(f Func) bool {
+	return strings.HasSuffix(f.Name, ".Execute") || strings.HasSuffix(f.Name, ".Handle") ||
+		slices.ContainsFunc(m.reached([]Func{f}), func(u Use) bool {
+			_, loaded := m.speaksOf(u.Of, m.withEntities())
+			return loaded || m.layerOf(u.Of) == portsLayer
+		})
+}
+
 // dependency says whether a type is what use-cases are built from: a port, or
 // another use-case.
 func (m *model) dependency(s Symbol) bool {
@@ -83,7 +95,7 @@ func (m *model) dependency(s Symbol) bool {
 	return m.types[s].Interface && (l == portsLayer || l == useCaseLayer) || m.kindOf(s) != noKind
 }
 
-var changing = regexp.MustCompile(`\.(Save|Upsert|Insert|Create|Update|Put|Set|Add|Store|Delete|Remove|Publish)([A-Z]\w*)?$`)
+var changing = regexp.MustCompile(`\.(Save|Upsert|Insert|Create|Update|Put|Set|Add|Store|Write|Delete|Remove|Publish)([A-Z]\w*)?$`)
 
 // kindRules looks at one method: a type may have several, all of its kind.
 func (m *model) kindRules(p *Package, kind useCaseKind, f Func) {
