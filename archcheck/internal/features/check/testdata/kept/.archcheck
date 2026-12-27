@@ -1,0 +1,4 @@
+# A comment, and an empty line:
+
+ports-only internal/packets: a loop that moves packets has no aggregates
+domain-may-import internal/money: another module uses it too, so it can't be shared domain
