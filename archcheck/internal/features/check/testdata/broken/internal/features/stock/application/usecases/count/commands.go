@@ -6,7 +6,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/ddd"
 
-	"example.com/broken/internal/features/stock/adapters/disk" // want import-direction
+	"example.com/broken/internal/features/stock/adapters/disk" // want application-imports
 	"example.com/broken/internal/features/stock/application/ports"
 	"example.com/broken/internal/features/stock/domain"
 )
@@ -36,6 +36,19 @@ func (c *TakeCommand) Execute(ctx context.Context) error {
 	}
 	switch s.Left {
 	case 2:
+		return domain.EmptyError{} // want invariant-outside-domain
+	}
+	switch of := s.Left; of {
+	case 3:
+		return domain.ErrGone // want invariant-outside-domain
+	}
+	for _, of := range s.Names() {
+		if of == "" {
+			return domain.EmptyError{} // want invariant-outside-domain
+		}
+	}
+	var few = s.Left < 5
+	if few {
 		return domain.EmptyError{} // want invariant-outside-domain
 	}
 	left := s.Left

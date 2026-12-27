@@ -54,8 +54,8 @@ func (m *model) index() {
 			name := Symbol{p.Path, f.Name}
 			m.funcs[name] = append(m.funcs[name], f)
 			for _, b := range f.Bindings {
-				m.bindings = append(m.bindings, b)
-				if b.To.Package != b.Port.Package {
+				if m.binds(b) {
+					m.bindings = append(m.bindings, b)
 					m.adapters[b.To] = true
 				}
 			}
@@ -69,8 +69,15 @@ func (m *model) index() {
 	}
 }
 
+// binds says whether a port gets an adapter. An interface of the infrastructure's
+// or of an adapter's is no port, and neither is what stands for several events.
+func (m *model) binds(b Binding) bool {
+	port := m.layerOf(b.Port)
+	return (port.logic() || port == exemptLayer) && b.To.Package != b.Port.Package && !m.layerOf(b.To).logic() && !m.event(b.Port)
+}
+
 func (m *model) finds(rule string, p *Package, at Place, text string) {
-	m.findings = append(m.findings, Finding{Rule: rule, At: at, Text: text, pkg: m.rel(p.Path)})
+	m.findings = append(m.findings, Finding{Rule: rule, At: at, Text: text, pkg: p.Path})
 }
 
 func (m *model) own(path string) bool { return under(path, m.code.Module) }
@@ -99,13 +106,13 @@ func (m *model) findAggregates(p *Package) {
 	case portsLayer:
 		for _, f := range p.Funcs {
 			port, method, _ := strings.Cut(f.Name, ".")
-			if !strings.HasSuffix(port, "Repository") || !strings.HasPrefix(method, "Save") {
+			if !strings.HasSuffix(port, "Repository") || !changing.MatchString("."+method) {
 				continue
 			}
-			for _, s := range f.Params {
-				if m.layerOf(s) == domainLayer && m.types[s].Struct {
-					m.aggregates[s] = true
-				}
+			// It comes first: others say who saves, or when.
+			i := slices.IndexFunc(f.Params, func(s Symbol) bool { return m.layerOf(s) == domainLayer && m.types[s].Struct })
+			if i >= 0 {
+				m.aggregates[f.Params[i]] = true
 			}
 		}
 	}
@@ -143,12 +150,18 @@ func embeds(t Type, s Symbol) bool {
 
 // domainError says whether a type has the kernel's marker, its own or that of an
 // error in it.
-func (m *model) domainError(s Symbol) bool {
+func (m *model) domainError(s Symbol) bool { return m.marked(s, map[Symbol]bool{}) }
+
+func (m *model) marked(s Symbol, seen map[Symbol]bool) bool {
 	if s == ddd("DomainError") {
 		return true
 	}
+	if seen[s] {
+		return false
+	}
+	seen[s] = true
 	return slices.ContainsFunc(m.types[s].Fields, func(f Field) bool {
-		return f.Embedded && slices.ContainsFunc(f.Types, func(in Symbol) bool { return in != s && m.domainError(in) })
+		return f.Embedded && slices.ContainsFunc(f.Types, func(in Symbol) bool { return m.marked(in, seen) })
 	})
 }
 

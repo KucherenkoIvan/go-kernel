@@ -27,7 +27,7 @@ func New() *Feature {
 	pub.Subscribe(events.Handler{Name: "ship", Events: []string{domain.OrderPaidEventName, domain.OrderShippedEventName}, Handle: policy.Handle})
 	pub.Subscribe(events.Handler{Name: "list", Events: []string{domain.OrderPaidEventName}, Handle: projector.Handle})
 	return &Feature{
-		handlers: rest.New(payorder.NewPayCommand(orders, pub, ddd.SystemClock{}), vieworders.NewListQuery(list)),
+		handlers: rest.New(payorder.NewPayCommand(orders, storage.Publisher{To: pub}, ddd.SystemClock{}, storage.Buyers{}), vieworders.NewListQuery(list)),
 		Late:     jobs.NewLate(ship),
 	}
 }

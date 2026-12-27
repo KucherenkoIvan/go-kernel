@@ -46,8 +46,8 @@ aggregate-too-long internal/features/tax: the law has that many cases
 ```
 
 - `ports-only` is a package outside the layers, with what is under it. Only the rules about ports and adapters hold there: `logic-imports-adapter`, `port-bound-outside-root`, and `logic-reaches-host` where the package owns a port. A feature under it is held to everything all the same, except for a package that a line names itself.
-- `domain-may-import` is one package, and nothing under it, that every domain here may import. It needs no other line.
-- The name of a rule takes back that rule for a package and what is under it.
+- `domain-may-import` is one package, and nothing under it, that every domain here may import. It needs no other line, and the application may import it then, too.
+- The name of a rule takes back that rule for a package and what is under it. When the package is outside the layers, the line stops at a feature under it.
 
 A single place gets a comment, in its line or above it:
 
@@ -60,6 +60,9 @@ An exception that nothing needs any more is a finding too, so the list only gets
 ## What it can't see
 
 - A use-case that makes a domain error counts as judging the aggregate only when the nearest condition reads the aggregate or an entity, or a local variable that was read from one. Through a helper function it goes unnoticed.
+- What makes a domain error is a literal, a function that does nothing but return one, a `New...` whose result is its type, and a variable that is returned. Any other function that returns a plain `error` is taken for one that checks something.
+- An entity is what an aggregate holds and has an `id` of its own that isn't exported. A value with such a field is taken for one.
+- A handler may call a port of `shared/ports` itself, as one that checks who is asking does.
 - An event has a handler when some `events.Handler` names it or takes all. When events go through anything but `events.ChannelPublisher`, the rule keeps quiet: the handler may be in another service.
 - Use-cases are told apart by their names.
 - Outside the layers, a package counts as logic when another one meets an interface of its. An interface that is met by logic the package imports is taken for a way in, so a package that imports an adapter with ports of its own goes unnoticed.

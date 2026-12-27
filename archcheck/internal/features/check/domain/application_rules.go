@@ -83,36 +83,38 @@ func (m *model) dependency(s Symbol) bool {
 	return m.types[s].Interface && (l == portsLayer || l == useCaseLayer) || m.kindOf(s) != noKind
 }
 
-var changing = regexp.MustCompile(`\.(Save|Upsert|Insert|Create|Update|Delete|Remove|Publish)([A-Z]\w*)?$`)
+var changing = regexp.MustCompile(`\.(Save|Upsert|Insert|Create|Update|Put|Set|Add|Store|Delete|Remove|Publish)([A-Z]\w*)?$`)
 
 // kindRules looks at one method: a type may have several, all of its kind.
 func (m *model) kindRules(p *Package, kind useCaseKind, f Func) {
 	self := Symbol{p.Path, f.Name}
-	models := m.aggregates
+	loaded := m.aggregates
 	if kind != command { // these have no business with a part of one either
-		models = m.models()
+		loaded = m.withEntities()
 	}
 	var acts, commands, changes *Use
-	var model Symbol
+	gateway := false
+	var on Symbol
 	for _, u := range m.reached([]Func{f}) {
-		if a, ok := m.speaksOf(u.Of, models); ok && acts == nil {
-			acts, model = &u, a
+		if a, ok := m.speaksOf(u.Of, loaded); ok && acts == nil {
+			acts, on = &u, a
 		}
 		if m.kindOf(u.Of.owner()) == command && u.Of.owner() != self.owner() && commands == nil {
 			commands = &u
 		}
+		gateway = gateway || m.layerOf(u.Of) == portsLayer && strings.HasSuffix(u.Of.owner().Name, "Gateway")
 		if m.layerOf(u.Of) == portsLayer && changing.MatchString(u.Of.Name) && changes == nil {
 			changes = &u
 		}
 	}
 	switch kind {
-	case command:
-		if acts == nil {
+	case command: // the docs have one that only tells another service something
+		if acts == nil && !gateway {
 			m.finds(commandAlone, p, f.At, f.Name+" works with no aggregate")
 		}
 	case query:
 		if acts != nil {
-			m.finds(queryAggregate, p, acts.At, f.Name+" works on "+m.name(model))
+			m.finds(queryAggregate, p, acts.At, f.Name+" works on "+m.name(on))
 		}
 		if changes == nil {
 			changes = commands
@@ -128,7 +130,7 @@ func (m *model) kindRules(p *Package, kind useCaseKind, f Func) {
 		if commands != nil {
 			m.finds(projectorActs, p, commands.At, f.Name+" calls the command "+m.name(commands.Of.owner()))
 		} else if acts != nil {
-			m.finds(projectorActs, p, acts.At, f.Name+" works on "+m.name(model))
+			m.finds(projectorActs, p, acts.At, f.Name+" works on "+m.name(on))
 		}
 	}
 	if (kind == policy || kind == projector) && !m.takesMessage(f) {
@@ -136,8 +138,7 @@ func (m *model) kindRules(p *Package, kind useCaseKind, f Func) {
 	}
 }
 
-// models are what only commands work on.
-func (m *model) models() map[Symbol]bool {
+func (m *model) withEntities() map[Symbol]bool {
 	all := maps.Clone(m.aggregates)
 	maps.Copy(all, m.entities)
 	return all
@@ -155,7 +156,7 @@ func (m *model) takesMessage(f Func) bool {
 func (m *model) portPlaces(p *Package) {
 	for _, t := range p.Types {
 		s := Symbol{p.Path, t.Name}
-		if t.Interface && slices.ContainsFunc(m.bindings, func(b Binding) bool { return b.Port == s && !m.layerOf(b.To).logic() }) {
+		if t.Interface && slices.ContainsFunc(m.bindings, func(b Binding) bool { return b.Port == s }) {
 			m.finds(portElsewhere, p, t.At, t.Name+" is a port outside application/ports")
 		}
 	}
@@ -178,7 +179,7 @@ var harmless = regexp.MustCompile(`^(ByteSliceFromString|BytePtrFromString|Strin
 
 func (m *model) hostRule(p *Package) {
 	for _, f := range p.Funcs {
-		if m.adapters[(Symbol{p.Path, f.Name}).owner()] { // it stands behind another package's port
+		if m.layerOf(Symbol{Package: p.Path}) == exemptLayer && m.adapters[(Symbol{p.Path, f.Name}).owner()] { // it meets another package's port
 			continue
 		}
 		for _, u := range f.Uses {
@@ -218,7 +219,7 @@ func (m *model) eventRules() {
 		}
 		for _, f := range p.Funcs {
 			for _, u := range f.Uses {
-				if u.Of == ddd("NewEvent") && u.Text != "" && !handled[u.Text] {
+				if newEvent(u.Of) && u.Text != "" && !handled[u.Text] {
 					m.finds(eventUnhandled, p, u.At, f.Name+" makes the event "+u.Text+", which nothing handles")
 				}
 			}

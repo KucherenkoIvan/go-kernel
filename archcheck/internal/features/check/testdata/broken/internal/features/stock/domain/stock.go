@@ -7,9 +7,9 @@ import (
 	"time"
 
 	"github.com/KucherenkoIvan/go-kernel/ddd"
-	"github.com/KucherenkoIvan/go-kernel/requestid" // want import-direction
+	"github.com/KucherenkoIvan/go-kernel/requestid" // want domain-imports
 
-	audit "example.com/broken/internal/features/audit/domain" // want import-direction
+	audit "example.com/broken/internal/features/audit/domain" // want feature-imports
 )
 
 const (
@@ -26,6 +26,16 @@ func (EmptyError) Error() string { return "empty" }
 type PlainError struct{} // want domain-error-plain
 
 func (PlainError) Error() string { return "plain" }
+
+var ErrGone = &EmptyError{}
+
+// NewGoneError does more than one thing.
+func NewGoneError(name string) *EmptyError {
+	if name == "" {
+		return nil
+	}
+	return &EmptyError{}
+}
 
 func Refuse() error { return refuse() }
 
@@ -50,7 +60,7 @@ type Box struct{ id, name string }
 func (b *Box) Name() string { return b.name + b.id }
 
 // Stock is an aggregate, by what is saved.
-type Stock struct { // want aggregate-exported-state aggregate-holds-aggregate
+type Stock struct { // want aggregate-exported-state aggregate-holds-aggregate aggregate-holds-aggregate
 	Left  int
 	state stockState
 }
@@ -69,6 +79,8 @@ func (s *Stock) Take() error {
 }
 
 func (s *Stock) Boxes() []*Box { return s.state.boxes }
+
+func (s *Stock) Names() []string { return nil }
 
 func (s *Stock) By() (audit.Entry, int) { return s.state.by, http.StatusOK }
 

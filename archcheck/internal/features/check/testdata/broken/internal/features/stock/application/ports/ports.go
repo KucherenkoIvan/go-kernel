@@ -5,7 +5,7 @@ import (
 
 	"github.com/KucherenkoIvan/go-kernel/ddd"
 
-	"example.com/broken/internal/features/stock/adapters/disk" // want import-direction
+	"example.com/broken/internal/features/stock/adapters/disk" // want application-imports
 	"example.com/broken/internal/features/stock/domain"
 )
 

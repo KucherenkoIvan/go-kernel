@@ -167,7 +167,7 @@ Panic recovery covers the handler's own goroutine only. A panic in a goroutine t
 func (c *FeedController) Watch(req *feedv1.WatchRequest, stream grpc.ServerStreamingServer[feedv1.Update]) error {
 	ctx := stream.Context() // request id, deadline, cancellation
 	...
-	return domain.ErrFeedClosed // client: RemoteDomainError{Code: "feed_closed"}
+	return c.watchFeed.Execute(ctx, req.GetId(), stream) // e.g. *domain.FeedClosedError; client: RemoteDomainError{Code: "feed_closed"}
 }
 ```
 

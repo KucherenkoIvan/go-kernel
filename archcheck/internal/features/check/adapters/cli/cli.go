@@ -55,7 +55,7 @@ func (c *Command) Run(dir string, args []string, out, errs io.Writer) int {
 func explain(name string, out, errs io.Writer) int {
 	for _, r := range domain.Rules {
 		if r.Name == name {
-			say(out, "%s\n\nhttps://%s/blob/master/docs/architecture/%s\n", r.Sentence, domain.Kernel, r.Page)
+			say(out, "%s\n\nhttps://%s/blob/master/%s\n", r.Sentence, domain.Kernel, r.Page)
 			return clean
 		}
 	}

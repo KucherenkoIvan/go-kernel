@@ -1,11 +1,15 @@
 package domain
 
-// Rule is a sentence of the kernel's docs/architecture that code can break.
+// Rule is a sentence of the kernel's docs that code can break.
 type Rule struct{ Name, Sentence, Page string }
 
 const (
-	outsideLayers   = "package-outside-layers"
-	importDirection = "import-direction"
+	outsideLayers      = "package-outside-layers"
+	featureImports     = "feature-imports"
+	domainImports      = "domain-imports"
+	applicationImports = "application-imports"
+	adapterImports     = "adapter-imports"
+	sharedImports      = "shared-imports"
 
 	domainClock      = "domain-clock"
 	domainID         = "domain-id"
@@ -37,16 +41,21 @@ const (
 )
 
 const (
-	servicePage     = "1-service-structure.md"
-	domainPage      = "2-domain-layer.md"
-	applicationPage = "3-application-layer.md"
-	adaptersPage    = "4-infrastructure-layer.md"
+	servicePage     = "docs/architecture/1-service-structure.md"
+	domainPage      = "docs/architecture/2-domain-layer.md"
+	applicationPage = "docs/architecture/3-application-layer.md"
+	adaptersPage    = "docs/architecture/4-infrastructure-layer.md"
+	guide           = "docs/guides/archcheck.md"
 )
 
 // Rules are all of them, with the sentence word for word.
 var Rules = []Rule{
 	{outsideLayers, "All backend services follow a single top-level structure:", servicePage},
-	{importDirection, "`features/` may import from `shared/`, but **NOT from other features**", servicePage},
+	{featureImports, "`features/` may import from `shared/`, but **NOT from other features**", servicePage},
+	{domainImports, "Domain imports only stdlib, `ddd`, and `shared/domain/`", domainPage},
+	{applicationImports, "Imports from `domain/`, `shared/domain/`, `shared/ports/`. Does **NOT** import from `shared/infra/`.", applicationPage},
+	{adapterImports, "Imports from all layers (`domain/`, `application/`, `shared/*`).", adaptersPage},
+	{sharedImports, "`shared/` imports neither from `cmd/` nor from `features/`", servicePage},
 
 	{domainClock, "Never call `time.Now()` in domain — accept time as an argument or use the `Clock` port for testability", domainPage},
 	{domainID, "Generate ids in the application layer (`IDGenerator`) and pass into `NewXxx()`", domainPage},
@@ -56,7 +65,7 @@ var Rules = []Rule{
 	{tooLong, "Huge aggregate (>300 lines)", domainPage},
 	{holdsAggregate, "An aggregate cannot reference another aggregate directly — only by id.", domainPage},
 	{invariantOutside, "Aggregate methods are the only place where invariants are checked.", domainPage},
-	{errorInAdapter, "Typed errors returned when invariants are violated.", domainPage},
+	{errorInAdapter, "`ddd.DomainError` is an embeddable marker that separates expected business errors from everything else", domainPage},
 	{eventNotRecorded, "Events are generated in domain via `c.PushEvent(NewXxxEvent(...))` and handled in the application layer via `aggregate.PopEvents()`.", domainPage},
 
 	{logicReachesHost, "The application layer describes *what* it needs, and adapters decide *how* to implement it.", applicationPage},
@@ -73,4 +82,6 @@ var Rules = []Rule{
 	{importsAdapter, "The consumer injects the port without knowing about the implementation.", servicePage},
 	{boundOutside, "the single place where ports are bound to adapters through constructors.", adaptersPage},
 	{entryPastUseCases, "**Handlers/Controllers** — gRPC, HTTP/webhook, the transport layer; calls use-cases.", adaptersPage},
+
+	{unneeded, "An exception that nothing needs any more is a finding too", guide},
 }

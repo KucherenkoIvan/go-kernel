@@ -9,9 +9,24 @@ func (m *model) structureRules(p *Package, h home) {
 	}
 	for _, i := range p.Imports {
 		if h.layer != exemptLayer && !m.may(p, h, i.Path) {
-			m.finds(importDirection, p, i.At, m.rel(p.Path)+" imports "+m.rel(i.Path))
+			m.finds(m.importRule(h, i.Path), p, i.At, m.rel(p.Path)+" imports "+m.rel(i.Path))
 		}
 	}
+}
+
+// importRule is the sentence that an import is against.
+func (m *model) importRule(h home, path string) string {
+	switch to := m.homes[path]; {
+	case h.feature == "" && to.feature != "":
+		return sharedImports
+	case to.feature != "" && to.feature != h.feature:
+		return featureImports
+	case h.layer == domainLayer:
+		return domainImports
+	case h.layer.logic():
+		return applicationImports
+	}
+	return adapterImports
 }
 
 // may says whether a package may import another by the layers they are in.

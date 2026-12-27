@@ -14,10 +14,11 @@ type PayCommand struct {
 	orders ports.OrderRepository
 	events ports.OrderEventProducer
 	clock  ddd.Clock
+	buyers ports.BuyerReader
 }
 
-func NewPayCommand(orders ports.OrderRepository, events ports.OrderEventProducer, clock ddd.Clock) *PayCommand {
-	return &PayCommand{orders, events, clock}
+func NewPayCommand(orders ports.OrderRepository, events ports.OrderEventProducer, clock ddd.Clock, buyers ports.BuyerReader) *PayCommand {
+	return &PayCommand{orders, events, clock, buyers}
 }
 
 // Execute makes errors of the domain for what its ports answer.
@@ -27,6 +28,13 @@ func (c *PayCommand) Execute(ctx context.Context, id string) error {
 		return &domain.PaymentFailedError{Cause: err}
 	}
 	if order == nil {
+		return &domain.NotFoundError{}
+	}
+	buyer, err := c.buyers.Name(order.Buyer())
+	if err != nil {
+		return err
+	}
+	if buyer == nil {
 		return &domain.NotFoundError{}
 	}
 	if err := order.Pay(c.clock.Now()); err != nil {

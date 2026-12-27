@@ -83,7 +83,9 @@ type Binding struct {
 
 // Made is a value that a function makes.
 type Made struct {
-	Of Symbol // its type, or a function of the module's that may do nothing but make it
+	// Of is its type, a function of the module's that may do nothing but make it,
+	// or a variable of a package that is returned.
+	Of Symbol
 	// On are the types whose fields or methods the condition reads that it is
 	// made under.
 	On []Symbol

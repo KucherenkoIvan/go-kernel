@@ -6,5 +6,5 @@ type Finding struct {
 	At   Place
 	Text string
 
-	pkg string // by its path in the repository
+	pkg string // its import path
 }

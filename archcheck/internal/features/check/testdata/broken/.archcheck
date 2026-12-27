@@ -4,4 +4,5 @@ ports-only internal/tools: functions for anybody
 ports-only internal/gone: a package that left, want exception-unneeded
 domain-may-import internal/smtp: what no domain imports, want exception-unneeded
 domain-clock internal/features/audit: a rule that is broken nowhere there, want exception-unneeded
+logic-reaches-host internal/loop: a line about a package outside the layers doesn't hold in them
 domain-id internal/features/audit: ids of the old kind

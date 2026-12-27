@@ -35,7 +35,7 @@ func (m *model) importedAdapters(p *Package) {
 // interface that is met by logic the package imports is none: that is a way in.
 func (m *model) portsOf(p *Package) []Binding {
 	return slices.DeleteFunc(slices.Clone(m.bindings), func(b Binding) bool {
-		if b.Port.Package != p.Path || b.To.Package == p.Path || !m.own(b.To.Package) {
+		if b.Port.Package != p.Path || !m.own(b.To.Package) {
 			return true
 		}
 		to := slices.IndexFunc(m.packages, func(to *Package) bool { return to.Path == b.To.Package })
@@ -48,7 +48,7 @@ func (m *model) portsOf(p *Package) []Binding {
 func (m *model) boundHere(p *Package) {
 	for _, f := range p.Funcs {
 		for _, b := range f.Bindings {
-			if b.To.Package != p.Path && b.To.Package != b.Port.Package && b.Port.Package != p.Path && m.own(b.To.Package) {
+			if m.binds(b) && b.To.Package != p.Path && b.Port.Package != p.Path && m.own(b.To.Package) {
 				m.finds(boundOutside, p, b.At, f.Name+" binds "+m.name(b.To)+" to the port "+m.name(b.Port))
 			}
 		}

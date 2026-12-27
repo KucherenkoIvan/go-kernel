@@ -14,6 +14,9 @@ const (
 	OrderShippedEventName = "order.shipped"
 )
 
+// OrderEvent is what an order records.
+type OrderEvent interface{ ddd.DomainEvent }
+
 type OrderPaid struct{ ID string }
 
 func NewOrderPaidEvent(id string) ddd.DomainEvent {
@@ -30,9 +33,18 @@ type orderState struct {
 }
 
 type Order struct {
-	ddd.EventRecorder[ddd.DomainEvent]
+	ddd.EventRecorder[OrderEvent]
 	state orderState
 }
+
+// NewOrder records an event that is made in place.
+func NewOrder(id string) *Order {
+	o := &Order{state: orderState{id: id}}
+	o.PushEvent(ddd.NewEvent(OrderShippedEventName, o.state.next))
+	return o
+}
+
+func (o *Order) Buyer() string { return o.state.id }
 
 func (o *Order) Pay(at time.Time) error {
 	if !o.state.paidAt.IsZero() {

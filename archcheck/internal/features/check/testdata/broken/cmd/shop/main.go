@@ -5,6 +5,7 @@ import (
 	"example.com/broken/internal/features/stock"
 	"example.com/broken/internal/helpers"
 	"example.com/broken/internal/loop"
+	"example.com/broken/internal/smtp"
 	"example.com/broken/internal/tools"
 )
 
@@ -20,4 +21,5 @@ func main() {
 func report() {
 	tools.Print() // want entry-past-use-cases
 	tools.Print()
+	tools.Each([]*tools.Opening{{By: &smtp.Client{}}})
 }

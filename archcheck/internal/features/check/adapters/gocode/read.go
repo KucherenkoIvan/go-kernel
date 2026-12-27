@@ -49,7 +49,9 @@ func (r *reading) file(file *ast.File) {
 			f := r.signature(obj)
 			f.Lines = r.lines(d)
 			if d.Body != nil {
-				f.Makes = r.onlyMakes(d.Body)
+				if len(d.Body.List) == 1 {
+					f.Makes = r.returned(d.Body.List[0])
+				}
 				r.body(&f, d.Body, obj.Signature())
 			}
 			r.into.Funcs = append(r.into.Funcs, f)
@@ -60,6 +62,9 @@ func (r *reading) file(file *ast.File) {
 					r.typeSpec(spec)
 				case *ast.ValueSpec:
 					f := domain.Func{Name: spec.Names[0].Name, At: r.at(spec.Pos())}
+					if len(spec.Values) == 1 {
+						f.Makes = r.makes(spec.Values[0])
+					}
 					r.body(&f, spec, nil)
 					r.into.Funcs = append(r.into.Funcs, f)
 				}
@@ -196,23 +201,28 @@ func (r *reading) text(e ast.Expr) string {
 	return ""
 }
 
-// onlyMakes is what a function returns that does nothing else.
-func (r *reading) onlyMakes(body *ast.BlockStmt) domain.Symbol {
-	if len(body.List) == 1 {
-		if ret, ok := body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
-			e := ast.Unparen(ret.Results[0])
-			if u, ok := e.(*ast.UnaryExpr); ok {
-				e = u.X
-			}
-			switch e := e.(type) {
-			case *ast.CompositeLit:
-				return typeOf(r.info.TypeOf(e))
-			case *ast.CallExpr:
-				if id := called(e.Fun); id != nil {
-					if f, ok := r.info.Uses[id].(*types.Func); ok {
-						return symbolOf(f.Origin())
-					}
-				}
+// returned is what a statement does that only returns one value.
+func (r *reading) returned(s ast.Stmt) domain.Symbol {
+	if ret, ok := s.(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+		return r.makes(ret.Results[0])
+	}
+	return domain.Symbol{}
+}
+
+// makes is the type that an expression is a new value of, or the function that it
+// calls for one.
+func (r *reading) makes(e ast.Expr) domain.Symbol {
+	e = ast.Unparen(e)
+	if u, ok := e.(*ast.UnaryExpr); ok {
+		e = u.X
+	}
+	switch e := e.(type) {
+	case *ast.CompositeLit:
+		return typeOf(r.info.TypeOf(e))
+	case *ast.CallExpr:
+		if id := called(e.Fun); id != nil {
+			if f, ok := r.info.Uses[id].(*types.Func); ok {
+				return symbolOf(f.Origin())
 			}
 		}
 	}
@@ -348,6 +358,9 @@ func (r *reading) arguments(f *domain.Func, s *types.Signature, call *ast.CallEx
 
 func (r *reading) elements(f *domain.Func, lit *ast.CompositeLit) {
 	t := r.info.TypeOf(lit).Underlying()
+	if p, ok := t.(*types.Pointer); ok { // {...} in a list of pointers
+		t = p.Elem().Underlying()
+	}
 	for i, e := range lit.Elts {
 		kv, keyed := e.(*ast.KeyValueExpr)
 		if keyed {

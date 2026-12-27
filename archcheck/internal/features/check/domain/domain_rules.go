@@ -53,12 +53,16 @@ func (m *model) madeError(p *Package, h home, f Func, v Made) {
 	}
 }
 
-// makesDomainError is about a type, or a function that may make one.
+// makesDomainError is about a type, a function that may make one, or a variable
+// that holds one.
 func (m *model) makesDomainError(s Symbol) bool {
 	for range len(m.funcs) { // one function after the other, and never in circles
 		fs := m.funcs[s]
 		if len(fs) == 0 {
 			break
+		}
+		if strings.HasPrefix(s.Name, "New") && slices.ContainsFunc(fs[0].Results, m.domainError) {
+			return true
 		}
 		s = fs[0].Makes
 	}
@@ -66,16 +70,17 @@ func (m *model) makesDomainError(s Symbol) bool {
 }
 
 // makesEvent says whether a function is the kernel's constructor of events, or
-// one of the domain's that isn't an aggregate's own.
+// one of the domain's that returns what that made.
 func (m *model) makesEvent(s Symbol) bool {
-	if s == ddd("NewEvent") {
+	if newEvent(s) {
 		return true
 	}
-	return m.layerOf(s) == domainLayer && !m.aggregates[s.owner()] &&
-		slices.ContainsFunc(m.funcs[s], func(f Func) bool {
-			return slices.ContainsFunc(f.Uses, func(u Use) bool { return u.Of == ddd("NewEvent") })
-		})
+	return m.layerOf(s) == domainLayer && slices.ContainsFunc(m.funcs[s], func(f Func) bool {
+		return slices.ContainsFunc(f.Results, m.event) && slices.ContainsFunc(f.Uses, func(u Use) bool { return newEvent(u.Of) })
+	})
 }
+
+func newEvent(s Symbol) bool { return s == ddd("NewEvent") || s == ddd("NewEventAt") }
 
 func (m *model) purity(p *Package) {
 	for _, f := range p.Funcs {

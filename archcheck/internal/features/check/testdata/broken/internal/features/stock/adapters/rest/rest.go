@@ -3,10 +3,14 @@ package rest
 import (
 	"context"
 
-	"example.com/broken/internal/features/stock/adapters/files" // want import-direction
+	"example.com/broken/internal/features/stock/adapters/files" // want adapter-imports
 	"example.com/broken/internal/features/stock/application/ports"
 	"example.com/broken/internal/features/stock/application/usecases/count"
 )
+
+type checks interface{ Execute() error }
+
+var _ checks = (*count.CheckCommand)(nil)
 
 type Handlers struct {
 	take    *count.TakeCommand

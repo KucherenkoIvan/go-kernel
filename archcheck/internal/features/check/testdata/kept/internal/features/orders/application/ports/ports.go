@@ -26,5 +26,11 @@ type ListReader interface {
 type ListWriter interface{ Put(id string) error }
 
 type OrderEventProducer interface {
-	Publish(ctx context.Context, tx ddd.Transaction, events ...ddd.DomainEvent) error
+	Publish(ctx context.Context, tx ddd.Transaction, events ...domain.OrderEvent) error
 }
+
+type BuyerReader interface {
+	Name(id string) (*string, error)
+}
+
+type MailGateway interface{ Mail(text string) error }

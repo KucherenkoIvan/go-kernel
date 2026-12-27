@@ -95,7 +95,7 @@ func TestKeptServices(t *testing.T) {
 
 func TestRulesQuoteTheDocs(t *testing.T) {
 	for _, r := range domain.Rules {
-		page, err := os.ReadFile("../../../../docs/architecture/" + r.Page)
+		page, err := os.ReadFile("../../../../" + r.Page)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -106,13 +106,13 @@ func TestRulesQuoteTheDocs(t *testing.T) {
 }
 
 // service is a module with one program in it.
-func service(t *testing.T, main, exceptions string) string {
+func service(t *testing.T, path, main, exceptions string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "cmd"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"go.mod": "module example.com/tiny\n\ngo 1.26.0\n", "cmd/main.go": main, ".archcheck": exceptions} {
+	for name, text := range map[string]string{"go.mod": "module example.com/tiny\n\ngo 1.26.0\n", path: main, ".archcheck": exceptions} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -121,9 +121,11 @@ func service(t *testing.T, main, exceptions string) string {
 }
 
 func TestIgnoreNeedsAReason(t *testing.T) {
-	got, _ := run(t, service(t, "package main\n\n//archcheck:ignore domain-clock\nfunc main() {}\n", ""))
-	if want := []string{"cmd/main.go:3: exception-unneeded"}; !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+	for _, path := range []string{"cmd/main.go", "main.go"} {
+		got, _ := run(t, service(t, path, "package main\n\n//archcheck:ignore domain-clock\nfunc main() {}\n", ""))
+		if want := []string{path + ":3: exception-unneeded"}; !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
 	}
 }
 
@@ -134,14 +136,14 @@ func TestCannotCheck(t *testing.T) {
 		dir  string
 		args []string
 	}{
-		"an exception without a reason":   {service(t, main, "ports-only internal/a\n"), nil},
-		"an exception for nothing":        {service(t, main, "ports-only: a reason\n"), nil},
-		"code that doesn't compile":       {service(t, "package main\n\nfunc main() { no() }\n", ""), nil},
-		"no program":                      {service(t, "package lib\n", ""), nil},
+		"an exception without a reason":   {service(t, "cmd/main.go", main, "ports-only internal/a\n"), nil},
+		"an exception for nothing":        {service(t, "cmd/main.go", main, "ports-only: a reason\n"), nil},
+		"code that doesn't compile":       {service(t, "cmd/main.go", "package main\n\nfunc main() { no() }\n", ""), nil},
+		"no program":                      {service(t, "cmd/main.go", "package lib\n", ""), nil},
 		"no module":                       {t.TempDir(), nil},
-		"an argument":                     {service(t, main, ""), []string{"./..."}},
-		"a flag that doesn't exist":       {service(t, main, ""), []string{"-fast"}},
-		"the reason of a rule we haven't": {service(t, main, ""), []string{"-why", "taste"}},
+		"an argument":                     {service(t, "cmd/main.go", main, ""), []string{"./..."}},
+		"a flag that doesn't exist":       {service(t, "cmd/main.go", main, ""), []string{"-fast"}},
+		"the reason of a rule we haven't": {service(t, "cmd/main.go", main, ""), []string{"-why", "taste"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out, errs bytes.Buffer

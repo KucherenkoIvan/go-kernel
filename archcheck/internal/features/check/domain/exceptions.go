@@ -68,7 +68,9 @@ func (m *model) remaining() []Finding {
 func (m *model) accepted(f Finding) bool {
 	yes := false
 	for _, e := range m.exceptions {
-		if e.What == f.Rule && under(f.pkg, e.Where) {
+		// One about a package outside the layers stops at them.
+		stops := m.homes[m.code.Module+"/"+e.Where].layer == exemptLayer && m.homes[f.pkg].layer != exemptLayer
+		if e.What == f.Rule && under(m.rel(f.pkg), e.Where) && !stops {
 			m.needed[e], yes = true, true
 		}
 	}

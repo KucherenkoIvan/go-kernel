@@ -116,7 +116,7 @@ func layered(path string, program bool, features []string) home {
 	return home{}
 }
 
-// product keeps what the programs in cmd/ link, and what is in a layer.
+// product keeps what the programs in cmd/ or the root link, and what is in a layer.
 func (m *model) product() {
 	linked := map[string]bool{}
 	byPath := map[string]*Package{}
@@ -133,7 +133,7 @@ func (m *model) product() {
 		}
 	}
 	for _, p := range m.code.Packages {
-		if p.Program && under(m.rel(p.Path), "cmd") || !p.Program && m.homes[p.Path].layer >= rootLayer {
+		if p.Program && (m.rel(p.Path) == "." || under(m.rel(p.Path), "cmd")) || !p.Program && m.homes[p.Path].layer >= rootLayer {
 			link(p.Path)
 		}
 	}

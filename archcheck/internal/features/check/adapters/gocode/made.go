@@ -2,6 +2,7 @@ package gocode
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
 
 	"github.com/KucherenkoIvan/go-kernel/archcheck/internal/features/check/domain"
@@ -22,6 +23,7 @@ func (r *making) block(list []ast.Stmt, on []domain.Symbol) {
 		case *ast.IfStmt:
 			on = append(on[:len(on):len(on)], r.branch(s)...)
 		case *ast.SwitchStmt:
+			r.first(s.Init)
 			tag := r.reads(s.Tag)
 			for _, c := range s.Body.List {
 				clause := c.(*ast.CaseClause)
@@ -38,13 +40,16 @@ func (r *making) block(list []ast.Stmt, on []domain.Symbol) {
 		case *ast.ForStmt:
 			r.block(s.Body.List, nil)
 		case *ast.RangeStmt:
+			for _, v := range []ast.Expr{s.Key, s.Value} {
+				r.remember(v, s.X)
+			}
 			r.block(s.Body.List, nil)
 		case *ast.BlockStmt:
 			r.block(s.List, on)
 		case *ast.LabeledStmt:
 			r.block([]ast.Stmt{s.Stmt}, on)
 		default:
-			r.remember(s)
+			r.first(s)
 			r.made(s, on)
 		}
 	}
@@ -64,7 +69,7 @@ func (r *making) clauses(body *ast.BlockStmt) {
 // branch returns what its condition reads, if what follows depends on it.
 func (r *making) branch(s *ast.IfStmt) []domain.Symbol {
 	if s.Init != nil {
-		r.remember(s.Init)
+		r.first(s.Init)
 		r.made(s.Init, nil)
 	}
 	r.made(s.Cond, nil)
@@ -88,10 +93,17 @@ func (r *making) made(in ast.Node, on []domain.Symbol) {
 			r.into.Made = append(r.into.Made, domain.Made{Of: what, On: on, At: r.at(n.Pos())})
 		}
 	}
+	_, returns := in.(*ast.ReturnStmt)
 	ast.Inspect(in, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit: // it is read by itself
 			return false
+		case *ast.BinaryExpr:
+			return n.Op != token.EQL && n.Op != token.NEQ
+		case *ast.Ident:
+			if v, ok := r.info.Uses[n].(*types.Var); ok && returns && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() {
+				add(domain.Symbol{Package: v.Pkg().Path(), Name: v.Name()}, n)
+			}
 		case *ast.CompositeLit:
 			add(typeOf(r.info.TypeOf(n)), n)
 		case *ast.CallExpr:
@@ -101,7 +113,7 @@ func (r *making) made(in ast.Node, on []domain.Symbol) {
 			}
 			if fn, ok := r.info.Uses[id].(*types.Func); ok {
 				s := symbolOf(fn.Origin())
-				if s.Package == "errors" { // Is and As only compare with it
+				if s.Package == "errors" && s.Name != "Join" { // Is and As only compare with it
 					return false
 				}
 				add(s, n)
@@ -113,24 +125,36 @@ func (r *making) made(in ast.Node, on []domain.Symbol) {
 	})
 }
 
-func (r *making) remember(s ast.Stmt) {
-	set, ok := s.(*ast.AssignStmt)
-	if !ok {
-		return
-	}
-	for i, to := range set.Lhs {
-		id, ok := to.(*ast.Ident)
-		if !ok || r.info.ObjectOf(id) == nil || types.Identical(r.info.ObjectOf(id).Type(), types.Universe.Lookup("error").Type()) {
-			continue
+// first looks at what a statement gives to local variables.
+func (r *making) first(s ast.Stmt) {
+	switch s := s.(type) {
+	case *ast.AssignStmt:
+		for i, to := range s.Lhs {
+			r.remember(to, s.Rhs[min(i, len(s.Rhs)-1)])
 		}
-		if len(set.Rhs) != len(set.Lhs) {
-			i = 0
+	case *ast.DeclStmt:
+		for _, spec := range s.Decl.(*ast.GenDecl).Specs {
+			if v, ok := spec.(*ast.ValueSpec); ok && len(v.Values) > 0 {
+				for i, to := range v.Names {
+					r.remember(to, v.Values[min(i, len(v.Values)-1)])
+				}
+			}
 		}
-		r.from[r.info.ObjectOf(id)] = r.reads(set.Rhs[i])
 	}
 }
 
-// reads are the types whose fields or methods an expression reads.
+// remember what a variable was read from, unless it is an error: that says that
+// something failed, and nothing about a state.
+func (r *making) remember(to, from ast.Expr) {
+	if id, ok := to.(*ast.Ident); ok {
+		if v := r.info.ObjectOf(id); v != nil && !types.Identical(v.Type(), types.Universe.Lookup("error").Type()) {
+			r.from[v] = r.reads(from)
+		}
+	}
+}
+
+// reads are the types whose fields or methods an expression reads. What a port
+// answers is its own, whatever it was asked with.
 func (r *making) reads(e ast.Expr) []domain.Symbol {
 	var out []domain.Symbol
 	if e == nil {
@@ -140,6 +164,12 @@ func (r *making) reads(e ast.Expr) []domain.Symbol {
 		switch n := n.(type) {
 		case *ast.FuncLit:
 			return false
+		case *ast.CallExpr:
+			if f, ok := ast.Unparen(n.Fun).(*ast.SelectorExpr); ok {
+				if s := r.info.Selections[f]; s != nil && types.IsInterface(s.Recv()) {
+					return false
+				}
+			}
 		case *ast.SelectorExpr:
 			if s := r.info.Selections[n]; s != nil {
 				if t := typeOf(s.Recv()); t.Name != "" {

@@ -14,5 +14,5 @@ func Run(m Mailer) {
 		m = &smtp.Client{}
 	}
 	_ = m.Mail("hello")
-	_, _ = net.Dial("tcp", "localhost:25") // want logic-reaches-host
+	_, _ = net.Dial("tcp", "localhost:25")
 }
