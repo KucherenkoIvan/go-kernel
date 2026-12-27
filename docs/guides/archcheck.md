@@ -58,7 +58,7 @@ package proxy
 - `domain-may-import` is one package, and nothing under it, that every domain here may import. It needs no other exception, and the application may import it then, too.
 - `ignore <rule>` takes back that rule for the package and what is under it. When the package is outside the layers, it stops at a feature under it.
 
-An exception that nothing needs any more is a finding too, so there are only ever fewer of them. So is one without a reason, with a word that doesn't exist, or in a place where it means nothing.
+An exception that nothing needs any more is a finding too. So is one without a reason, with a word that doesn't exist, or in a place where it means nothing.
 
 ## What it can't see
 
