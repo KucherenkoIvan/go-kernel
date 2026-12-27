@@ -2,6 +2,8 @@
 
 Pure business logic with no dependencies on frameworks or infrastructure. Imports only from `shared/domain/`, the standard library, and the `ddd` package of this module.
 
+A repository may let its domain import more packages, any number of them, each with the reason in a comment in the code.
+
 ### Allowed dependencies in domain
 
 | Package | Why |

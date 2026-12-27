@@ -65,7 +65,7 @@ var Rules = []Rule{
 	{tooLong, "Huge aggregate (>300 lines)", domainPage},
 	{holdsAggregate, "An aggregate cannot reference another aggregate directly — only by id.", domainPage},
 	{invariantOutside, "Aggregate methods are the only place where invariants are checked.", domainPage},
-	{errorInAdapter, "`ddd.DomainError` is an embeddable marker that separates expected business errors from everything else", domainPage},
+	{errorInAdapter, "An adapter has error types of its own; it never makes a domain error.", adaptersPage},
 	{eventNotRecorded, "Events are generated in domain via `c.PushEvent(NewXxxEvent(...))` and handled in the application layer via `aggregate.PopEvents()`.", domainPage},
 
 	{logicReachesHost, "The application layer describes *what* it needs, and adapters decide *how* to implement it.", applicationPage},

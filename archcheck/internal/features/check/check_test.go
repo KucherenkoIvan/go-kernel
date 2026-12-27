@@ -3,6 +3,7 @@ package check_test
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/KucherenkoIvan/go-kernel/archcheck/internal/features/check"
+	"github.com/KucherenkoIvan/go-kernel/archcheck/internal/features/check/adapters/gocode"
 	"github.com/KucherenkoIvan/go-kernel/archcheck/internal/features/check/domain"
 )
 
@@ -88,8 +90,14 @@ func TestKeptServices(t *testing.T) {
 			t.Errorf("%s: exit code %d, findings %q", dir, code, got)
 		}
 	}
-	if _, err := os.Stat("../../../.archcheck"); err == nil {
-		t.Error("the checker has an exceptions file")
+	code, err := gocode.NewReader(io.Discard).Read("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range code.Packages {
+		if len(p.Exceptions) > 0 {
+			t.Errorf("the checker has the exceptions %v", p.Exceptions)
+		}
 	}
 }
 
@@ -106,13 +114,13 @@ func TestRulesQuoteTheDocs(t *testing.T) {
 }
 
 // service is a module with one program in it.
-func service(t *testing.T, path, main, exceptions string) string {
+func service(t *testing.T, path, main string) string {
 	t.Helper()
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "cmd"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, text := range map[string]string{"go.mod": "module example.com/tiny\n\ngo 1.26.0\n", path: main, ".archcheck": exceptions} {
+	for name, text := range map[string]string{"go.mod": "module example.com/tiny\n\ngo 1.26.0\n", path: main} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -120,9 +128,13 @@ func service(t *testing.T, path, main, exceptions string) string {
 	return dir
 }
 
-func TestIgnoreNeedsAReason(t *testing.T) {
-	for _, path := range []string{"cmd/main.go", "main.go"} {
-		got, _ := run(t, service(t, path, "package main\n\n//archcheck:ignore domain-clock\nfunc main() {}\n", ""))
+func TestExceptionNeedsAReason(t *testing.T) {
+	for path, main := range map[string]string{
+		"cmd/main.go": "package main\n\n//archcheck:ignore domain-clock\nfunc main() {}\n",
+		"main.go":     "package main\n\n//archcheck:ignore domain-clock\nfunc main() {}\n",
+		"cmd/tiny.go": "// Tiny does nothing.\n//\n//archcheck:ports-only\npackage main\n\nfunc main() {}\n",
+	} {
+		got, _ := run(t, service(t, path, main))
 		if want := []string{path + ":3: exception-unneeded"}; !slices.Equal(got, want) {
 			t.Errorf("got %q, want %q", got, want)
 		}
@@ -136,14 +148,12 @@ func TestCannotCheck(t *testing.T) {
 		dir  string
 		args []string
 	}{
-		"an exception without a reason":   {service(t, "cmd/main.go", main, "ports-only internal/a\n"), nil},
-		"an exception for nothing":        {service(t, "cmd/main.go", main, "ports-only: a reason\n"), nil},
-		"code that doesn't compile":       {service(t, "cmd/main.go", "package main\n\nfunc main() { no() }\n", ""), nil},
-		"no program":                      {service(t, "cmd/main.go", "package lib\n", ""), nil},
+		"code that doesn't compile":       {service(t, "cmd/main.go", "package main\n\nfunc main() { no() }\n"), nil},
+		"no program":                      {service(t, "cmd/main.go", "package lib\n"), nil},
 		"no module":                       {t.TempDir(), nil},
-		"an argument":                     {service(t, "cmd/main.go", main, ""), []string{"./..."}},
-		"a flag that doesn't exist":       {service(t, "cmd/main.go", main, ""), []string{"-fast"}},
-		"the reason of a rule we haven't": {service(t, "cmd/main.go", main, ""), []string{"-why", "taste"}},
+		"an argument":                     {service(t, "cmd/main.go", main), []string{"./..."}},
+		"a flag that doesn't exist":       {service(t, "cmd/main.go", main), []string{"-fast"}},
+		"the reason of a rule we haven't": {service(t, "cmd/main.go", main), []string{"-why", "taste"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out, errs bytes.Buffer

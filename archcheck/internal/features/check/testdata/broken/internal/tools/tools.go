@@ -1,3 +1,4 @@
+//archcheck:ports-only functions for anybody
 package tools
 
 import (

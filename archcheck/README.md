@@ -3,12 +3,12 @@
 A command that says where the code of a service leaves the [architecture docs](../docs/architecture/1-service-structure.md), one line for each place, for `make lint`:
 
 ```
-$ go run github.com/KucherenkoIvan/go-kernel/archcheck/cmd/archcheck@v0.1.0
+$ go run github.com/KucherenkoIvan/go-kernel/archcheck/cmd/archcheck@v0.2.0
 internal/features/orders/adapters/storage/orders.go:41: domain-error-in-adapter: Orders.Save makes a domain error, by internal/features/orders/domain.ConflictError
 $ archcheck -why domain-error-in-adapter
-Typed errors returned when invariants are violated.
+An adapter has error types of its own; it never makes a domain error.
 
-https://github.com/KucherenkoIvan/go-kernel/blob/master/docs/architecture/2-domain-layer.md
+https://github.com/KucherenkoIvan/go-kernel/blob/master/docs/architecture/4-infrastructure-layer.md
 ```
 
 It runs in the folder of `go.mod` and exits with 0 when there is nothing to say, 1 after findings, and 2 when it couldn't check. It reads the types of the code for Linux, macOS and Windows, and holds to the rules what the programs under `cmd/` or in the root link and every package in a layer. Tests and generated files are left out. It takes a second or two, but the first run has the dependencies compiled for the three systems, which `go vet` for each needs as well.
@@ -42,8 +42,10 @@ Each comes from a sentence of the docs, which `-why <rule>` prints.
 | `logic-imports-adapter` | a package outside the layers that owns a port and imports what meets it |
 | `port-bound-outside-root` | a port that gets its adapter anywhere but in a composition root |
 | `entry-past-use-cases` | a handler that calls a port, or a program's function that does its work with packages outside the layers |
-| `exception-unneeded` | an exception or an ignore comment that nothing needs any more |
+| `exception-unneeded` | an exception that nothing needs any more, that has no reason, or whose word or place is wrong |
 
 An aggregate is what embeds `ddd.EventRecorder` or what a `...Repository` saves. A port is an interface of the application, or of a package outside the layers. A feature is a folder that holds `domain` or `application`, wherever it is, and the package of that folder is its composition root.
+
+An exception to a rule is a comment with a reason, at the place or above the `package` clause: see the guide.
 
 Guide: [docs/guides/archcheck.md](../docs/guides/archcheck.md)
