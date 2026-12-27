@@ -11,7 +11,7 @@ Typed errors returned when invariants are violated.
 https://github.com/KucherenkoIvan/go-kernel/blob/master/docs/architecture/2-domain-layer.md
 ```
 
-It runs in the folder of `go.mod` and exits with 0 when there is nothing to say, 1 after findings, and 2 when it couldn't check. It reads the types of the code for Linux, macOS and Windows, and holds to the rules what the programs under `cmd/` link and every package in a layer. Tests and generated files are left out.
+It runs in the folder of `go.mod` and exits with 0 when there is nothing to say, 1 after findings, and 2 when it couldn't check. It reads the types of the code for Linux, macOS and Windows, and holds to the rules what the programs under `cmd/` link and every package in a layer. Tests and generated files are left out. It takes a second or two, but the first run has the dependencies compiled for the three systems, which `go vet` for each needs as well.
 
 It is a module of its own, so that nobody who imports the kernel gets its dependencies. It has the layout it asks for, and `make lint` runs it on itself.
 
