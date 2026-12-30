@@ -93,7 +93,7 @@ func TestDomainStatus_EntriesCostMoreThanTheirBytes(t *testing.T) {
 // A code outside printable ASCII is sent three times over in grpc-message
 // (%XX per byte), on top of twice in the status.
 func TestDomainStatus_ANonASCIICodeCountsAtItsEncodedLength(t *testing.T) {
-	code := strings.Repeat("я", 700) // 1400 bytes, 4200 in grpc-message
+	code := strings.Repeat("é", 700) // 1400 bytes, 4200 in grpc-message
 	if got := messageSize(code); got != 4200 {
 		t.Fatalf("messageSize = %d, want 4200", got)
 	}
