@@ -1,5 +1,16 @@
-// Package observability configures how services are observed. Logging only
-// for now; metrics and tracing land here later without import churn.
+// Package observability makes a service's logger: a [slog.Logger] whose level
+// and format come from the environment, with the service's name on every line.
+//
+// [NewLogger] is for a service that logs to standard output. [NewLoggerWith] lets
+// the program choose the destination, the level and the format. The package has
+// no metrics and no tracing, and never changes the default logger by itself.
+//
+// The environment is read once, when a logger is made. The loggers may be used
+// from several goroutines; a line is one Write call, and the calls of one logger don't overlap.
+// The zero [Options] are NewLogger's behavior. The two errors, an unknown format
+// and an unknown level name, have no type to check for.
+//
+// The module is at v0: a minor version may change this API.
 package observability
 
 import (
@@ -16,7 +27,7 @@ import (
 //	LOG_FORMAT: json | text                   (default json)
 //
 // Every line carries a "service" attribute and goes to stdout. Set it as the
-// process default in main() so kernel packages (app, events, ...) log through
+// process default in main() so the other packages of this module (app, events, ...) log through
 // it too:
 //
 //	logger := observability.NewLogger("myservice")

@@ -1,6 +1,23 @@
-// Package postgres provides the PostgreSQL client for services built on the
-// kernel: a pgx v5 connection pool that implements ddd.TxManager, and the
-// Transaction-token resolution used by repositories and readers.
+// Package postgres connects a service to PostgreSQL: a pool of connections
+// (pgx), transactions that the business code can ask for without knowing the
+// database, and migrations.
+//
+// [Client.WithinTx] runs a function in a transaction and gives it a token,
+// a [ddd.Transaction]. The function passes the token on to whatever stores data,
+// and there [Client.Resolve] turns it into something that runs SQL: the
+// transaction of the token, or the pool for [ddd.NoTransaction]. So the code
+// that decides what belongs in one transaction imports only package ddd.
+//
+// Use it for a service with its own database. It builds no queries and maps no
+// rows: [Querier] fits sqlc and scany, which do. Package sqlite works
+// the same way for a database in a file.
+//
+// A Client may be used from several goroutines, a transaction's token from one
+// at a time. Make it with [Connect]; the zero Client doesn't work. Errors wrap
+// those of pgx, so [errors.As] finds a *pgconn.PgError. WithinTx returns the
+// function's own error unchanged.
+//
+// The module is at v0: a minor version may change this API.
 package postgres
 
 import (
@@ -11,7 +28,7 @@ import (
 )
 
 // Client wraps a pgx connection pool. It is the production implementation of
-// ddd.TxManager — bind it in the composition root:
+// ddd.TxManager — use it as one in main:
 //
 //	db := postgres.MustConnect(ctx, cfg.DatabaseURL)
 //	var txManager ddd.TxManager = db

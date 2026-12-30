@@ -8,9 +8,9 @@ import (
 )
 
 // Connect creates a client connection with the standard interceptor chain.
-// Wrap it with a generated client — that pair is the "universal client":
-// serialization, request-id propagation, and error decoding are already
-// handled for unary and streaming calls, adapters only map types.
+// Wrap it with a generated client: request ids and domain errors are taken
+// care of for unary and streaming calls. Connect itself opens nothing, the
+// first call does.
 //
 //	conn := grpckit.MustConnect(cfg.CouponsGRPCURL)
 //	client := couponsv1.NewCouponServiceClient(conn)
@@ -18,8 +18,8 @@ import (
 // target is any gRPC name: "host:port", "dns:///host:port", or
 // "unix:///abs/path" for a server on a Unix socket (see Serve).
 //
-// Transport is plaintext (service-to-service inside a private network); TLS
-// can be added as an option when a deployment needs it.
+// The connection is plaintext. For TLS pass
+// grpc.WithTransportCredentials(creds), which replaces that.
 func Connect(target string, extra ...grpc.DialOption) (*grpc.ClientConn, error) {
 	opts := append([]grpc.DialOption{
 		grpc.WithTransportCredentials(insecure.NewCredentials()),

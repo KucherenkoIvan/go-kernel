@@ -1,12 +1,26 @@
-// Package sqlite provides the embedded-database client for single-binary
-// deployments: the postgres client's twin on modernc.org/sqlite (pure Go, no
-// cgo, no container — the database is a file inside the process, or memory).
+// Package sqlite gives a service a SQLite database in a file or in memory, with
+// transactions that the business code can ask for without knowing the database,
+// and migrations. SQLite is compiled in (modernc.org/sqlite), without cgo, so
+// there is no server to run.
 //
-// It implements the same ddd.TxManager / token / Resolve pattern, including
-// AfterCommit hooks, so events.ChannelPublisher and everything written
-// against the ports works unchanged. What does NOT carry over from postgres:
-// the outbox (needs advisory locks and SKIP LOCKED — and a single-process
-// deployment is exactly where the channel publisher already suffices).
+// [Client.WithinTx] runs a function in a transaction and gives it a token,
+// a [ddd.Transaction]. The function passes the token on to whatever stores data,
+// and there [Client.Resolve] turns it into something that runs SQL: the
+// transaction of the token, or the database for [ddd.NoTransaction]. So the code
+// that decides what belongs in one transaction imports only package ddd. Package
+// postgres works the same way for a PostgreSQL server.
+//
+// Use it for a program on one machine, and for tests. SQLite has one writer at a
+// time, so a service with many writes at once, or on several machines, needs a
+// server. Package outbox works with PostgreSQL only; here package events
+// delivers inside the process.
+//
+// A Client may be used from several goroutines, a transaction's token from one
+// at a time. Make it with [Open]; the zero Client doesn't work. Errors wrap those
+// of the driver, so [errors.As] finds a *sqlite.Error of modernc.org/sqlite.
+// WithinTx returns the function's own error unchanged.
+//
+// The module is at v0: a minor version may change this API.
 package sqlite
 
 import (
@@ -83,8 +97,8 @@ func WithMaxOpenConns(n int) Option {
 // Open opens (creating if missing) the database file and applies the
 // service defaults: WAL journaling (readers don't block the writer),
 // busy_timeout 5s (writers wait instead of failing with SQLITE_BUSY),
-// enforced foreign keys, and immediate transactions — WithinTx is a write
-// transaction by architecture convention, and BEGIN IMMEDIATE takes the
+// enforced foreign keys, and immediate transactions — WithinTx is always
+// a write transaction, and BEGIN IMMEDIATE takes the
 // write lock up front, so the deferred read→write upgrade race (the one
 // SQLITE_BUSY that ignores busy_timeout) cannot happen. Together these make
 // same-machine multi-process access safe. Use ":memory:" for tests.

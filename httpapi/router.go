@@ -1,15 +1,32 @@
-// Package httpapi builds JSON REST APIs on Gin with the kernel's standard
-// middleware chain — the HTTP mirror of grpckit:
+// Package httpapi makes JSON APIs on the web framework Gin that treat errors,
+// panics and request ids in one way.
 //
-//   - request-id: extracted from the x-request-id header or generated, put
-//     into the request context (shared with grpckit — the id survives
-//     HTTP → gRPC hops), echoed in the response header;
-//   - panic recovery: 500 + log, never a crash;
-//   - error mapping: ddd domain errors become 4xx with a machine-readable
-//     code, everything else is masked as 500 — internals never leak.
+// A handler reports a failure with [Fail], and the router from [NewRouter]
+// writes the answer, always in the form of [ErrorResponse]:
 //
-// Containment rule: gin.Context never leaves adapters/httpapi of a feature.
-// Handlers extract typed values and call use-cases with context.Context.
+//   - an [HTTPError], such as [BadRequest] makes, has its own status and code;
+//   - a domain error, an expected business error made with package ddd, gives
+//     400, or the status set by [WithErrorStatus], and the error's code;
+//   - any other error, and a panic, is logged, and the client gets 500 with the
+//     code "internal_error" and nothing of the cause.
+//
+// Every request has a request id in its context, from the header "x-request-id"
+// or a new one. The answer carries it too, so a user's report leads to the log.
+//
+// The router is a plain [gin.Engine], so other Gin middleware works with it. The
+// package also has a server with a graceful shutdown ([Run]), a rate limit
+// ([RateLimit]), compression ([Compress]) and the checks that a service needs
+// which a browser reaches ([SameOrigin], [AllowedHosts]). It has no login.
+//
+// Keep [gin.Context] in the handlers: they read the request, call the business
+// code with plain values and the request's [context.Context], and write the
+// answer.
+//
+// Set routes and middleware before the server starts; after that the router
+// serves many requests at once. The middleware may be shared by several routers.
+// [Run] and [Serve] return wrapped errors, and nil after a clean shutdown.
+//
+// The module is at v0: a minor version may change this API.
 package httpapi
 
 import (
@@ -71,7 +88,8 @@ func WithCompression() RouterOption {
 // installed. Mount feature routes on it (plain gin from here on — groups,
 // custom middleware, the whole ecosystem), then start it with Run. Unknown
 // routes answer 404 "not_found" in the error contract, and no proxy is
-// trusted for c.ClientIP() until r.SetTrustedProxies names one:
+// trusted for c.ClientIP() until r.SetTrustedProxies names one. Without the
+// variable GIN_MODE it puts Gin into release mode, for the whole process:
 //
 //	r := httpapi.NewRouter(httpapi.WithLogger(logger))
 //	couponHandlers.RegisterRoutes(r.Group("/api"))

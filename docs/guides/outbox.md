@@ -134,15 +134,13 @@ var events ports.OrderEventProducer = kafkaadapter.NewOrderEventPublisher(produc
 
 ## 4. Testing
 
-The relay takes a `RawProducer` interface — tests use a fake and a real Postgres (self-provisioned via testcontainers under `make integration`), no broker needed. `relay.RelayOnce(ctx)` executes one drain manually:
+The relay takes a `RawProducer` interface — a test uses a fake and a real Postgres, and needs no broker. `relay.RelayOnce(ctx)` executes one drain manually:
 
 ```go
 producer := &fakeProducer{}
 relay := outbox.NewRelay(db, producer, outbox.RelayConfig{})
 n, err := relay.RelayOnce(ctx)
 ```
-
-See [`outbox/outbox_test.go`](../../outbox/outbox_test.go) for the full pattern, including the rollback-on-publish-failure case.
 
 ## Anti-patterns
 

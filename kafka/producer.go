@@ -29,18 +29,20 @@ type RawMessage struct {
 	Headers map[string]string
 }
 
-// Producer sends messages to Kafka. One Producer per service, shared by all
-// features and by the outbox relay.
+// Producer sends messages to Kafka. One is enough for a process.
 type Producer struct {
 	client *kgo.Client
 }
 
-// ProducerConfig is the minimal connection config; TLS/SASL become options
-// when a deployment needs them.
+// ProducerConfig says how to reach Kafka: Brokers are "host:port" addresses of
+// one or more of its servers, which name the rest.
 type ProducerConfig struct {
 	Brokers []string
 }
 
+// NewProducer makes a producer. It connects only when it is used, so a broker
+// that doesn't answer shows in Ping and Send. A topic that doesn't exist is
+// created on the first message, if the brokers allow that.
 func NewProducer(cfg ProducerConfig) (*Producer, error) {
 	client, err := kgo.NewClient(
 		kgo.SeedBrokers(cfg.Brokers...),

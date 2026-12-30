@@ -33,8 +33,8 @@ type errorPagesConfig struct {
 // ErrorPagesOption customizes ErrorPages.
 type ErrorPagesOption func(*errorPagesConfig)
 
-// WithErrorStatus maps a domain error code to an HTTP status — the HTML
-// twin of httpapi.WithErrorStatus. Unmapped domain errors default to 400.
+// WithErrorStatus maps a domain error code to an HTTP status — as
+// httpapi.WithErrorStatus does for JSON. Unmapped domain errors default to 400.
 func WithErrorStatus(domainCode string, status int) ErrorPagesOption {
 	return func(c *errorPagesConfig) { c.errorStatuses[domainCode] = status }
 }

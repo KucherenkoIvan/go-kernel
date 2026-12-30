@@ -1,17 +1,24 @@
-// Package ratelimit limits how often something may happen per key: requests
-// per client, logins per account, mails per user. The limit is a token
-// bucket, kept in memory or in Redis.
+// Package ratelimit limits how often something may happen for each key: requests
+// of a client, logins to an account, mails to a user.
 //
-// A bucket holds up to Burst tokens and gains Rate tokens per second. Every
-// allowed call takes one token; a call that finds the bucket empty is
+// The limit is a token bucket. A key's bucket holds up to Burst tokens and gains
+// Rate tokens per second. An allowed call takes one; a call that finds none is
 // denied and told how long to wait.
 //
 //	limiter := ratelimit.NewInMemory(ratelimit.Per(100, time.Minute))
 //	if ok, retryAfter := limiter.Allow(ctx, userID); !ok { ... }
 //
-// InMemory counts per process, so with N replicas a key gets N times the
-// limit. Redis counts once for all replicas and limits in memory while Redis
-// does not answer. httpapi.RateLimit turns a Limiter into a middleware.
+// [InMemory] counts in the process, so with N replicas of a service a key gets N
+// times the limit. [Redis] counts once for all replicas, and in memory while
+// Redis doesn't answer. Neither returns an error. A limiter doesn't wait or
+// queue, and it is no quota: the buckets of InMemory are full again after a
+// restart.
+//
+// Both may be used from several goroutines. Make them with [NewInMemory] and
+// [NewRedis], as their zero values don't work. Both panic on a [Limit] that isn't
+// positive, the zero one included.
+//
+// The module is at v0: a minor version may change this API.
 package ratelimit
 
 import (
@@ -21,7 +28,7 @@ import (
 	"time"
 )
 
-// Limiter is the port.
+// Limiter is what [InMemory] and [Redis] have in common.
 type Limiter interface {
 	// Allow takes one token from the key's bucket. When the bucket is empty
 	// it reports false and the time until the next token.

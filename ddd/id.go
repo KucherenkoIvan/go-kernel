@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// IDGenerator is the port for generating entity identifiers. Use-cases take
+// IDGenerator makes ids for new entities. Use-cases take
 // an IDGenerator instead of generating ids inline — this keeps them
 // deterministic in tests.
 type IDGenerator interface {

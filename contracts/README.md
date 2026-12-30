@@ -17,7 +17,7 @@ import examplev1 "github.com/KucherenkoIvan/go-kernel/contracts/gen/grpc/example
 import eventsexamplev1 "github.com/KucherenkoIvan/go-kernel/contracts/gen/events/example/v1"
 ```
 
-The `changeme` contract belongs to [go-tinycore-template](https://github.com/KucherenkoIvan/go-tinycore-template) — it lives here so the template compiles out of the box.
+Two of them are examples: `example`, for gRPC and for events, and `changeme`, a placeholder for the contract of a new service. `recall` is the contract of a store of short texts.
 
 ## Adding or changing a contract
 
@@ -33,10 +33,9 @@ go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
 cd contracts
 buf lint                # style/naming rules (STANDARD)
 buf breaking --against '.git#subdir=contracts'   # no breaking changes vs committed state
-buf generate            # regenerate gen/
 ```
 
-Commit `proto/` and `gen/` together.
+Then `make proto` in the root of the module lints the contracts and regenerates `gen/`. Not `buf generate` alone: the last step of `make proto` turns the comment above a contract's `package` line into the documentation of the generated package. Commit `proto/` and `gen/` together.
 
 ## Rules
 

@@ -24,7 +24,7 @@ func (noTx) DDDTransaction() {}
 // transaction being forgotten by accident.
 var NoTransaction Transaction = noTx{}
 
-// TxManager is the port for running work inside a single DB transaction.
+// TxManager runs work inside a single database transaction.
 // Everything inside fn runs in one transaction; if fn returns an error, the
 // transaction is rolled back.
 type TxManager interface {

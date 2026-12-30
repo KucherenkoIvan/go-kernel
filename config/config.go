@@ -1,19 +1,37 @@
-// Package config loads typed configuration from environment variables, with
-// .env-file support for development. Zero dependencies.
+// Package config fills a struct from environment variables and from the files
+// .env.local and .env in the working directory, which are meant for development.
+// A program that may start in a folder of somebody else's, such as a daemon,
+// turns the files off with [WithoutEnvFiles]. The package imports only the
+// standard library.
 //
-//	type AppConfig struct {
+// A field's tags say where its value comes from:
+//
+//	type Config struct {
 //		HTTPAddr    string        `env:"HTTP_ADDR" default:":8080"`
 //		DatabaseURL string        `env:"DATABASE_URL" required:"true"`
-//		Debug       bool          `env:"DEBUG" default:"false"`
+//		Debug       bool          `env:"DEBUG"`
 //		Timeout     time.Duration `env:"TIMEOUT" default:"5s"`
+//		Origins     []string      `env:"ORIGINS"` // comma-separated
 //	}
 //
-//	cfg := config.MustLoad[AppConfig]()
+//	cfg, err := config.Load[Config]()
 //
-// Precedence: flags (BindFlags) > OS environment > .env.local > .env >
-// default tag — files never override real environment variables, so
-// production stays file-proof. Config is loaded once in main() and passed
-// down as a value; it is never a global.
+// The types are string, bool, signed integers, floats, [time.Duration] and
+// slices of strings. A struct field without an env tag is a section, whose own
+// fields are filled. A variable that is set wins over .env.local, that over
+// .env, and that over the default tag. [BindFlags] adds command-line flags,
+// which win over all of them.
+//
+// An error names every variable that is missing or can't be parsed, not only the
+// first. It has no type to check for, and quotes the value it couldn't parse, so
+// don't tag a secret as anything but a string. A struct with a method
+// Validate() error is checked by it after loading.
+//
+// Load the configuration once, in main, and pass it down. The functions keep no
+// state and may be called from several goroutines. The package doesn't watch for
+// changes and reads no other format than .env.
+//
+// The module is at v0: a minor version may change this API.
 package config
 
 import (

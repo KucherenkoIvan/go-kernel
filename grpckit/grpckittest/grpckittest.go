@@ -1,4 +1,23 @@
-// Package grpckittest helps test gRPC services in-process, without a network.
+// Package grpckittest connects a gRPC client to a server inside a test, without
+// a network.
+//
+// [Serve] is all of it. It uses the connection that grpckit.Connect makes, so
+// the test sees the errors and the request ids that a real client would. It is
+// no benchmark, and nothing in it tests TLS or a listener.
+//
+// A test, with the service of its own contract:
+//
+//	func TestEcho(t *testing.T) {
+//		server := grpckit.NewServer()
+//		examplev1.RegisterEchoServiceServer(server, echo{})
+//		client := examplev1.NewEchoServiceClient(grpckittest.Serve(t, server))
+//
+//		answer, err := client.Echo(t.Context(), &examplev1.EchoRequest{Message: "hello"})
+//		...
+//	}
+//
+// Call it from the test's own goroutine; the connection that it returns may be
+// used from several. The module is at v0: a minor version may change this API.
 package grpckittest
 
 import (

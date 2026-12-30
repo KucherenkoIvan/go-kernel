@@ -76,6 +76,8 @@ type Relay struct {
 	cfg      RelayConfig
 }
 
+// NewRelay makes a relay, which reads the table through db and sends through
+// producer. Every zero field of cfg gets its default.
 func NewRelay(db *postgres.Client, producer RawProducer, cfg RelayConfig) *Relay {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 10 * time.Second

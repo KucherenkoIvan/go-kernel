@@ -132,7 +132,7 @@ func (e *undecodableError) Unwrap() error { return e.err }
 // handlers. Wire it as an app.Adapter:
 //
 //	c := kafka.NewConsumer(kafka.ConsumerConfig{Brokers: ..., GroupID: "myservice"})
-//	kafka.Subscribe(c, kafkacontracts.OrderPlaced, handler.Handle)
+//	kafka.Subscribe(c, OrderPlaced, handler.Handle)
 //	app.Adapter{Name: "kafka-consumer", Run: c.Run}
 type Consumer struct {
 	cfg      ConsumerConfig
@@ -142,6 +142,7 @@ type Consumer struct {
 	client *kgo.Client // set by Run; nil before start and after stop
 }
 
+// NewConsumer makes a consumer. It connects when Run starts.
 func NewConsumer(cfg ConsumerConfig) *Consumer {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -165,8 +166,8 @@ func NewConsumer(cfg ConsumerConfig) *Consumer {
 	}
 }
 
-// Subscribe registers the handler for a contract's topic. Call during
-// composition, before Run. One handler per topic.
+// Subscribe registers the handler for a contract's topic. Call it
+// before Run. One handler per topic.
 //
 // Offset semantics (at-least-once): the offset is committed only after the
 // handler returns nil. An error means "redeliver" — the consumer retries the

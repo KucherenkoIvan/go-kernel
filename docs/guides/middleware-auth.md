@@ -151,13 +151,6 @@ Failures go through `httpapi.Fail` like everywhere else, so auth errors follow t
 
 A request id set at the HTTP edge travels automatically: `httpapi` puts it in context → `grpckit.Connect`'s client interceptor forwards it as metadata → the next service's server chain picks it up. The principal does **not** hop automatically — and should not: each service authenticates its own callers. If a downstream service needs the end-user identity, make it an explicit contract field or a signed token argument, not ambient context.
 
-## Both transports, end to end
-
-The auth patterns above are exercised as tests, which double as reference implementations:
-
-- gRPC: [`grpckit/interceptor_ext_test.go`](../../grpckit/interceptor_ext_test.go) — token check, principal reaching the handler, domain error from an interceptor crossing the wire, panic recovery; [`grpckit/stream_test.go`](../../grpckit/stream_test.go) (`TestStreamInterceptor_AuthFlow`) — the same for a stream interceptor.
-- HTTP: [`httpapi/httpapi_test.go`](../../httpapi/httpapi_test.go) (`TestAuthMiddleware_Pattern`) — 401 without token, principal + role visible to the handler with one.
-
 ## Anti-patterns
 
 | Anti-pattern | Why it is bad | The right way |

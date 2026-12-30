@@ -247,7 +247,7 @@ The error page and the error fragment receive `webui.ErrorPageData{Status, Code,
 
 An unknown URL is answered by the router, not by the group, so it gets `httpapi`'s JSON `404 not_found`. For an HTML page there, set `r.NoRoute` to the `ErrorPages` middleware followed by a handler that fails with `httpapi.NotFound`.
 
-Known gap, accepted for now: a **panic** in a web handler is recovered by the global chain and produces a JSON 500, not an error page. An htmx action then shows that JSON as text in its target. Rare enough to live with; revisit if it ever matters.
+A **panic** in a web handler is recovered by the router's own chain, which answers with a JSON 500 and not with an error page. An htmx action then shows that JSON as text in its target.
 
 ## Security
 
@@ -278,7 +278,7 @@ Assert on what the page's behaviour hangs on: the status, element ids, `name` at
 
 ## Live updates
 
-Server push (htmx's SSE extension over domain events) is deliberately not built yet — it belongs to a future `realtime` package (hub over the `ChannelPublisher`, backpressure, shutdown ordering). Until then, htmx polling (`hx-trigger="every 5s"`) covers most tiny-app needs honestly.
+The package has no server push. htmx polling (`hx-trigger="every 5s"`) covers most small applications; for more, htmx's SSE extension works with a handler of your own.
 
 ## Anti-patterns
 

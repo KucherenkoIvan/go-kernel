@@ -166,7 +166,7 @@ For an HTML UI on the same router (Go templates + htmx, error *pages* coexisting
 
 ## Testing
 
-Plain `httptest`, no network — see [`httpapi/httpapi_test.go`](../../httpapi/httpapi_test.go) for the full pattern:
+Plain `httptest`, no network:
 
 ```go
 r := httpapi.NewRouter(httpapi.WithLogger(discard))

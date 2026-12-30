@@ -1,6 +1,6 @@
 # observability: Logging (and room to grow)
 
-How services are observed. Logging only for now — metrics and tracing will land in this same package, so adopting them later is new calls, not new imports. Package readme: [`observability/README.md`](../../observability/README.md).
+The logger of a service. The package has no metrics and no tracing. Package readme: [`observability/README.md`](../../observability/README.md).
 
 ## Setup
 
@@ -75,10 +75,6 @@ if err := generate(ctx); err != nil {
 	log.Error("report failed", "reportId", id, "error", err)
 }
 ```
-
-## What lands here later
-
-Metrics (Prometheus registry + the counters the outbox/relay/consumers should expose) and tracing (OTel setup, span helpers — the request-id propagation paths are exactly where trace context will ride). The package name is the promise: `observability.NewMeter`, `observability.NewTracer`, same import.
 
 ## Anti-patterns
 

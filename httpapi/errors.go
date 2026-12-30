@@ -11,6 +11,7 @@ type ErrorResponse struct {
 	Error ErrorBody `json:"error"`
 }
 
+// ErrorBody is the content of an [ErrorResponse].
 type ErrorBody struct {
 	Code string `json:"code"`
 	// Details are what a domain error says about itself besides its code;

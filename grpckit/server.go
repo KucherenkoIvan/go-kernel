@@ -1,13 +1,33 @@
-// Package grpckit builds gRPC servers and clients with the kernel's standard
-// interceptor chain, so services never hand-write the serialize/send or
-// deserialize/route path:
+// Package grpckit makes gRPC servers and clients that treat errors, panics and
+// request ids in one way.
 //
-//   - server: panic recovery, request-id, logging, ddd domain errors encoded
-//     into rich statuses (never leaking internal errors);
-//   - client: request-id propagation, rich statuses decoded back into domain
-//     errors (RemoteDomainError).
+// A server from [NewServer] does this for unary and streaming calls:
 //
-// Both chains cover unary and streaming RPCs alike.
+//   - a domain error, an expected business error made with package ddd, reaches
+//     the client as a status with the error's code, such as "coupon_exhausted";
+//   - a gRPC status that a handler returns passes unchanged;
+//   - any other error, and a panic, is logged, and the client gets only the
+//     status Internal with the text "internal error";
+//   - a call whose own context ended gets Canceled or DeadlineExceeded;
+//   - every call has a request id in its context, from the metadata
+//     "x-request-id" or a new one, by which its log lines can be found.
+//
+// A client from [Connect] sends the request id of its context along, and turns
+// such a status back into a domain error, a [RemoteDomainError].
+//
+// The servers and connections are grpc-go's own types: services are registered on
+// them and called as usual. A client in another language works too: the code is
+// the reason of a google.rpc.ErrorInfo in the status's details, with the domain
+// "ddd". A connection is plaintext until options say otherwise.
+//
+// Use the package when both ends are yours. For a server that has to answer with
+// statuses of its own, plain grpc-go is simpler.
+//
+// Servers and connections may be used from several goroutines. Options are read
+// once, by the function that takes them. A failure to listen or to serve is
+// wrapped, so [errors.Is] finds the cause.
+//
+// The module is at v0: a minor version may change this API.
 package grpckit
 
 import (

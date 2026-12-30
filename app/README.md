@@ -2,7 +2,7 @@
 
 Service lifecycle: run all adapters concurrently, shut down on SIGINT/SIGTERM or the first failure, clean up in reverse registration order.
 
-- `Adapter{Name, Run, Close}` — anything the service runs or owns; both fields optional (servers are Run-only, resources like the DB pool are Close-only)
+- `Adapter{Name, Run, Close}` — anything the service runs or owns; `Run` and `Close` are optional (servers are Run-only, resources like the DB pool are Close-only)
 - `Run(ctx, adapters...)` — blocks until shutdown; joins run and close errors; nil on a clean stop
 - `RunWith(ctx, Options{Logger}, adapters...)` — `Run` with an injected `*slog.Logger` for the lifecycle lines (nil: `slog.Default()`)
 - `Options{OnShutdown, ShutdownDelay}` — a hook and a delay in front of a shutdown by signal or ctx: readiness goes off, the adapters keep serving until the load balancer has noticed

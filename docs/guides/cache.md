@@ -7,7 +7,7 @@ The caching port and its two stores. The kernel side lives in [`cache`](../../ca
 | `cache.Redis` | go-redis v9 | multi-replica deployments — replicas share one cache |
 | `cache.InMemory` | process memory | tests, and single-binary deployments where a Redis container would be overkill |
 
-Both implement `cache.Store` and pass the same conformance suite, so the choice is a composition-root line — the same swap-the-adapter move as everywhere else in the kernel.
+Both implement `cache.Store` and pass the same tests, so the choice is a composition-root line — the same swap-the-adapter move as everywhere else in the kernel.
 
 ## Where caching lives in the architecture
 
@@ -88,7 +88,7 @@ app.Adapter{Name: "redis", Close: func(context.Context) error { return store.Clo
 
 ## Testing
 
-`cache.NewInMemory()` *is* the fake — no mocks. Code written against `cache.Store` runs identically in tests and in a single-binary deployment. The conformance suite in [`cache/cache_test.go`](../../cache/cache_test.go) runs against a real Redis too — self-provisioned via testcontainers under `make integration`, or your own via `TEST_REDIS_URL`.
+`cache.NewInMemory()` *is* the fake — no mocks. Code written against `cache.Store` runs identically in tests and in a single-binary deployment.
 
 ## Anti-patterns
 

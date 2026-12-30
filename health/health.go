@@ -1,15 +1,26 @@
-// Package health provides self-diagnosing health checks: every infra adapter
-// registers a named check, and the service reports per-dependency status
-// with details — not just "the pod is reachable".
+// Package health answers the health probes of a load balancer or an
+// orchestrator such as Kubernetes, over HTTP and gRPC, and says which dependency
+// is down.
 //
-// Liveness and readiness are deliberately separate: /livez only says the
-// process is up (a failing dependency must NOT make the orchestrator restart
-// pods — that fixes nothing), while /healthz runs the deep checks and is the
-// one to wire as the readiness probe.
+// There are two questions, and a service needs both answers:
 //
-// By default the checks run on every probe. Checker.Watch runs them on a
-// timer instead and the probes read the last result; Checker.Drain turns
-// readiness off for a shutdown while liveness stays up.
+//   - liveness, is the process up ([Liveness]): when not, the orchestrator
+//     restarts it. No dependency is checked, since a restart wouldn't repair a
+//     database;
+//   - readiness, can it do its work ([Checker.Handler]): when not, it gets no
+//     traffic. Every [Check] of the service's dependencies has to pass.
+//
+// A check has 5 seconds and has to respect its context. By default every probe
+// runs all checks at the same time; with [Checker.Watch] they run on a timer
+// instead, and a probe reads the last result. The readiness report has the text
+// of each check's error: don't show it to the public.
+//
+// Make a Checker with [NewChecker]. Its methods may be called from several
+// goroutines, and so are the checks. A Checker without checks is ready until
+// [Checker.Drain].
+// A failed check is not returned as an error, it is in the [Report].
+//
+// The module is at v0: a minor version may change this API.
 package health
 
 import (
@@ -50,6 +61,7 @@ type Report struct {
 	Checks map[string]CheckResult `json:"checks"`
 }
 
+// CheckResult is what one check found.
 type CheckResult struct {
 	Status string `json:"status"`          // "ok" | "down"
 	Error  string `json:"error,omitempty"` // present when down
@@ -64,6 +76,8 @@ type Checker struct {
 	draining bool
 }
 
+// NewChecker makes a checker of the given dependencies. Their names must differ:
+// of two checks with one name the report shows one.
 func NewChecker(checks ...Check) *Checker {
 	return &Checker{checks: checks}
 }

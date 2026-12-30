@@ -1,15 +1,30 @@
-// Package outbox implements the transactional outbox: events are written to
-// the outbox table in the same transaction as the business data, and a relay
-// worker publishes them to Kafka — at-least-once, in the order the rows
-// were inserted (the table's seq column).
+// Package outbox sends messages to Kafka that belong to a change in PostgreSQL:
+// when the change is committed the message is sent, when it is rolled back it
+// isn't, whatever crashes in between.
 //
-//	use-case tx:  INSERT INTO orders ...; outbox.Enqueue(...)   ← atomic
-//	relay loop:   SELECT ... FOR UPDATE SKIP LOCKED → produce → DELETE
+// A program can't commit to the database and to Kafka in one step. So [Enqueue]
+// writes the message into a table, in the same transaction as the change, and a
+// worker, the [Relay], sends the rows of the table and deletes them:
 //
-// Compared to events.ChannelPublisher (same-service, at-most-once) the
-// outbox survives crashes and crosses service boundaries; both sit behind
-// the feature's event-producer port, so the choice is a composition-root
-// concern.
+//	in the transaction:  INSERT INTO orders ...; outbox.Enqueue(...)
+//	in the relay:        SELECT from outbox, send, DELETE
+//
+// The table is outbox, and [MigrationSQL] creates it. Applying that is up to you.
+//
+// A message is sent at least once: when the relay dies after sending and before
+// the commit of its delete, it sends the rows again, so receivers have to stand
+// a repeat. Messages go in the order in which they were written, for a key at
+// least; see [Mode]. A row that can't be sent holds up those behind it.
+//
+// It takes up to [RelayConfig].Interval until a message leaves, 10 seconds by
+// default. For a reaction inside the same process package events is lighter, and
+// a message that may get lost can go with kafka.Send.
+//
+// Enqueue is as safe for several goroutines as the transaction it is given: one
+// at a time. The relay may run in every replica of a service. Errors are wrapped
+// and have no types of this package.
+//
+// The module is at v0: a minor version may change this API.
 package outbox
 
 import (
@@ -57,7 +72,7 @@ type Exec interface {
 type Option func(*kafka.RawMessage)
 
 // WithKey sets the partitioning key — messages with the same key keep their
-// order end to end (id order in the table, partition order in Kafka).
+// order in the table and in Kafka.
 func WithKey(key string) Option {
 	return func(m *kafka.RawMessage) { m.Key = key }
 }
@@ -77,7 +92,7 @@ func WithHeader(key, value string) Option {
 //
 //	err := c.txManager.WithinTx(ctx, func(tx ddd.Transaction) error {
 //		if err := c.orderRepo.Save(ctx, tx, order); err != nil { return err }
-//		return outbox.Enqueue(ctx, c.db.Resolve(tx), kafkacontracts.OrderPlaced,
+//		return outbox.Enqueue(ctx, c.db.Resolve(tx), OrderPlaced,
 //			&eventsv1.OrderPlacedEvent{...}, outbox.WithKey(orderID))
 //	})
 //

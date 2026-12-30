@@ -8,7 +8,7 @@ import (
 // DomainError is an embeddable marker separating expected business errors
 // from everything else. A domain error is part of a method's contract:
 // transport layers map domain errors to response codes, while all other
-// errors become 500 and go to error tracking.
+// errors become 500 and are logged.
 //
 //	type CouponExhaustedError struct{ ddd.DomainError }
 //

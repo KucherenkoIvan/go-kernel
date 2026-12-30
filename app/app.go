@@ -1,5 +1,21 @@
-// Package app runs a service: all adapters concurrently, shutdown on signal
-// or first failure, cleanup in reverse registration order.
+// Package app runs a service from start to shutdown: it starts the parts of the
+// service together, stops them on a signal or when one of them fails, and then
+// releases what they used, in reverse order.
+//
+// A part is an [Adapter]: a server or a worker has a Run function, a database
+// pool has only a Close function. Use the package in main. A command that does
+// one thing and exits doesn't need it.
+//
+// Run and Close get a context. Run has to return when its context is cancelled;
+// nothing bounds the wait for it but a second signal. All the Close functions
+// together have 15 seconds until their context ends.
+//
+// [Run] and [RunWith] take over SIGINT and SIGTERM for the whole process, so
+// call one of them, once at a time. They return the first error of
+// a Run and every error of a Close, joined and each with its adapter's name, so
+// [errors.Is] finds the cause. An error of a second Run is lost.
+//
+// The module is at v0: a minor version may change this API.
 package app
 
 import (
@@ -15,14 +31,15 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// Adapter is anything the service runs or owns: an HTTP/gRPC server, the
-// event publisher, a relay worker, a DB pool. Both fields are optional:
-// servers are Run-only, resources like the DB pool are Close-only.
+// Adapter is one part of the service: an HTTP or gRPC server, a worker, a
+// connection pool. Run and Close may each be nil: a server usually has only
+// Run, a pool only Close.
 type Adapter struct {
 	// Name identifies the adapter in logs and error messages.
 	Name string
 	// Run blocks until ctx is cancelled (servers, workers). Returning an
-	// error shuts the whole service down. Nil for resource-only adapters.
+	// error shuts the whole service down; returning nil earlier ends only
+	// this adapter. Nil when there is nothing to run.
 	Run func(ctx context.Context) error
 	// Close releases resources. Called after every Run has returned, in
 	// reverse registration order — register dependencies (db) before their

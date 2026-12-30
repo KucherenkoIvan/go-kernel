@@ -15,6 +15,6 @@ limiter := ratelimit.NewRedis(store.Client(), ratelimit.Per(100, time.Minute))
 api := r.Group("/api", httpapi.RateLimit(limiter, httpapi.ClientIP))
 ```
 
-Both limiters pass the same conformance suite; the Redis run self-provisions via testcontainers (`make integration`), or uses `TEST_REDIS_URL` when set.
+Both limiters pass the same tests.
 
 Guide: [docs/guides/ratelimit.md](../docs/guides/ratelimit.md)

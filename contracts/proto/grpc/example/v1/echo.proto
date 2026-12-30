@@ -1,12 +1,15 @@
-// Example contract — the template for real services.
-//
-// Layout convention: proto/grpc/<domain>/<version>/<service>.proto, one
-// directory per bounded context, versioned from day one.
 syntax = "proto3";
 
+// An example of a gRPC service: it sends back what it gets, in one answer or
+// in a stream. It is for examples and tests, and no real service has a use
+// for it.
+//
+// A field or a call may be added to a contract; a change that old clients
+// can't read is a new package, v2.
 package grpc.example.v1;
 
 service EchoService {
+  // The message echoed back once.
   rpc Echo(EchoRequest) returns (EchoResponse);
   // Server streaming: the message echoed back count times.
   rpc EchoStream(EchoStreamRequest) returns (stream EchoStreamResponse);
@@ -24,7 +27,7 @@ message EchoResponse {
 
 message EchoStreamRequest {
   string message = 1;
-  int32 count = 2;
+  int32 count = 2; // how many times to send the message back
 }
 
 message EchoStreamResponse {

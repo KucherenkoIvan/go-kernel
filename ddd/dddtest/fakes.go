@@ -1,4 +1,16 @@
-// Package dddtest provides test implementations of the ddd ports.
+// Package dddtest has stand-ins for the interfaces of package ddd, for unit
+// tests: a transaction manager without a database, a clock that stands still and
+// ids that count up.
+//
+// A test gives them to the code under test in place of the real ones, and then
+// checks results that are the same on every run. [FakeTxManager] rolls nothing
+// back: to test what a rollback undoes, use a real database, such as package
+// sqlite of this module in memory.
+//
+// The zero values are ready for use. [FixedClock] may be used from several
+// goroutines, the others not.
+//
+// The module is at v0: a minor version may change this API.
 package dddtest
 
 import (

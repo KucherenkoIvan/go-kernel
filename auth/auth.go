@@ -1,14 +1,23 @@
-// Package auth defines the transport-agnostic identity container.
+// Package auth carries the caller's identity through a context, the same way for
+// HTTP and gRPC.
 //
-// Authentication middleware (HTTP or gRPC) verifies credentials and puts a
-// Principal into the context; adapters read it and pass typed values into
-// use-cases. Token verification itself is a per-project concern — the kernel
-// only standardizes where the identity lives, so both transports and all
-// features agree on it.
+// The middleware that checks a request's credentials puts a [Principal] into the
+// context with [WithPrincipal], and the request's handler reads it with
+// [PrincipalFrom]. The package checks no credentials: verifying a token or a
+// session is the application's own work.
 //
-// Use-cases never read the Principal from context: adapters extract it and
-// pass explicit arguments (e.g. domain.UserID). Fine-grained business
-// authorization stays a Gateway port inside use-cases.
+// Read the principal in the handler, and pass its fields to the business code as
+// arguments: code that takes a user id says what it depends on, code that looks
+// into a context doesn't. What a caller may do with a certain object is a
+// business rule, and belongs there too. [Principal.HasRole] is for coarse checks
+// at the door.
+//
+// The zero Principal is a caller without an id and roles. [PrincipalFrom]
+// reports whether there is one at all, and that is the check to make. The
+// functions may be called from several goroutines, as long as nobody changes
+// the Roles of a principal that is in a context.
+//
+// The module is at v0: a minor version may change this API.
 package auth
 
 import "context"

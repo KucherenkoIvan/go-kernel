@@ -20,6 +20,4 @@ err := db.WithinTx(ctx, func(tx ddd.Transaction) error {
 })
 ```
 
-Integration tests self-provision postgres via testcontainers (`make integration`), or use `TEST_POSTGRES_URL` when set.
-
 Guide: [docs/guides/postgres.md](../docs/guides/postgres.md) · Embedded twin: [`sqlite`](../sqlite/)

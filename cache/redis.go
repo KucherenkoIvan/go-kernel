@@ -32,7 +32,7 @@ func NewRedis(ctx context.Context, url string) (*Redis, error) {
 }
 
 // Client returns the underlying go-redis client, for the packages that need
-// commands the Store port does not carry: ratelimit.NewRedis runs its script
+// commands that Store does not have: ratelimit.NewRedis runs its script
 // on it. The client is shared: Close closes it for them too.
 func (r *Redis) Client() *redis.Client {
 	return r.client

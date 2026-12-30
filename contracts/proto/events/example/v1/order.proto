@@ -1,13 +1,17 @@
-// Example event contract — the template for real Kafka events.
-//
-// Layout convention: proto/events/<domain>/<version>/<file>.proto.
-// Event messages are facts, named in past tense.
 syntax = "proto3";
 
+// An example of an event that one service sends to others over Kafka: a
+// made-up order that was placed. It is for examples and tests, and no real
+// service has a use for it.
+//
+// An event says what has happened, so its name is in the past tense. A field
+// may be added to it; a change that old receivers can't read is a new package,
+// v2.
 package events.example.v1;
 
+// An order was placed.
 message OrderPlacedEvent {
   string order_id = 1;
   string user_id = 2;
-  int64 total_cents = 3;
+  int64 total_cents = 3; // the price of everything in it, in cents
 }

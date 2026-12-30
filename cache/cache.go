@@ -1,10 +1,20 @@
-// Package cache provides the caching port and its two stores: Redis and
-// in-memory. The in-memory store doubles as the test fake and as the real
-// store for single-binary deployments.
+// Package cache is a key-value cache behind one interface, [Store], with two
+// implementations: [Redis] and, inside the process, [InMemory].
 //
-// Caching is an adapter concern: the canonical use is a cached Reader
-// decorating the persistent one inside a feature's adapters/ — application
-// and domain code never see a cache.
+// InMemory is for a service that runs as one process, and for tests. Several
+// replicas of a service that have to see the same entries need Redis. Neither is
+// a place for data that exists nowhere else: an entry may be gone at any time.
+// InMemory has no limit on its size, so give entries a time to live.
+//
+// Values are bytes; [GetJSON] and [SetJSON] store any type as JSON. A key that
+// isn't there is no error: the methods report it by a bool or leave it out. The
+// errors of Redis wrap those of the go-redis client, and the methods of InMemory return none.
+// When the cache fails, go to the source of the data instead.
+//
+// Both stores may be used from several goroutines. Make them with [NewRedis] and
+// [NewInMemory], as their zero values don't work, and close them.
+//
+// The module is at v0: a minor version may change this API.
 package cache
 
 import (
@@ -14,10 +24,10 @@ import (
 	"time"
 )
 
-// Store is the caching port. Values are opaque bytes — typed access goes
-// through GetJSON/SetJSON (or your own serialization on top).
-//
-// TTL semantics: ttl == 0 means "no expiry" everywhere.
+// Store is the cache. A ttl, the time an entry has to live, of 0 means that the
+// entry stays until it is deleted. A negative ttl is not allowed: the two stores
+// treat it differently. MSet is not atomic: another caller may see some of its
+// values before the others.
 type Store interface {
 	// Get returns the value and whether the key exists.
 	Get(ctx context.Context, key string) (value []byte, ok bool, err error)
@@ -40,7 +50,8 @@ type Store interface {
 	UpdateTTL(ctx context.Context, key string, ttl time.Duration) (bool, error)
 }
 
-// GetJSON reads and unmarshals a cached value.
+// GetJSON reads the value of key as JSON. The bool reports whether the key exists.
+// A value that isn't JSON for a T is an error.
 func GetJSON[T any](ctx context.Context, s Store, key string) (T, bool, error) {
 	var zero T
 	raw, ok, err := s.Get(ctx, key)
@@ -54,7 +65,7 @@ func GetJSON[T any](ctx context.Context, s Store, key string) (T, bool, error) {
 	return value, true, nil
 }
 
-// SetJSON marshals and stores a value.
+// SetJSON stores value as JSON under key. A ttl of 0 keeps it until it is deleted.
 func SetJSON[T any](ctx context.Context, s Store, key string, value T, ttl time.Duration) error {
 	raw, err := json.Marshal(value)
 	if err != nil {

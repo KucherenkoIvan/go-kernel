@@ -12,7 +12,7 @@ err := txManager.WithinTx(ctx, func(tx ddd.Transaction) error {
 	if err := orderRepo.Save(ctx, tx, order); err != nil {
 		return err
 	}
-	return outbox.Enqueue(ctx, db.Resolve(tx), kafkacontracts.OrderPlaced,
+	return outbox.Enqueue(ctx, db.Resolve(tx), OrderPlaced,
 		&eventsv1.OrderPlacedEvent{OrderId: id}, outbox.WithKey(id))
 })
 ```

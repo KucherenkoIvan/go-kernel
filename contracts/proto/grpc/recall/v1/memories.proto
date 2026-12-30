@@ -1,20 +1,34 @@
-// recall hosted-mode contract: the memories.Service facade over gRPC.
-//
-// Auth rides gRPC metadata ("authorization: Bearer rcl_..."); the API key
-// selects the memory space server-side, so no space field appears here.
-// Domain errors travel as grpckit ErrorInfo details (Reason = snake_code).
 syntax = "proto3";
 
+// The contract of a store of short texts, memories, that programs write down
+// and find again by keywords or by a search in the text. The package is only
+// the contract: the messages, the client, and the interface that a server
+// implements.
+//
+// Every call has an API key in its metadata, "authorization: Bearer <key>". A
+// key belongs to one set of memories, so no message names the set. A refused
+// call has a google.rpc.ErrorInfo in its status, with the domain "ddd"
+// and a code in snake case as the reason; package grpckit of this module reads
+// it as a RemoteDomainError.
+//
+// A memory is live until it expires or another one takes its place.
+// The fields named kind are not in use.
 package grpc.recall.v1;
 
 import "google/protobuf/timestamp.proto";
 
 service MemoryService {
+  // Store writes a memory down, and can put it in the place of an older one.
   rpc Store(StoreRequest) returns (StoreResponse);
+  // Search finds memories by filters and text, and returns their summaries.
   rpc Search(SearchRequest) returns (SearchResponse);
+  // Get returns one memory whole.
   rpc Get(GetRequest) returns (GetResponse);
+  // Rate votes a memory up or down.
   rpc Rate(RateRequest) returns (RateResponse);
+  // Recall returns the memories that match, as one text of a limited size.
   rpc Recall(RecallRequest) returns (RecallResponse);
+  // Delete removes a memory.
   rpc Delete(DeleteRequest) returns (DeleteResponse);
 }
 
@@ -25,8 +39,8 @@ message StoreRequest {
   repeated string keywords = 4;
   // Advisory only: the server overwrites source with the API key's name.
   string source = 5;
-  int32 ttl_hours = 6;
-  string supersedes = 7;
+  int32 ttl_hours = 6;  // how long the memory is live, at least 1
+  string supersedes = 7;  // the id of the memory that this one replaces; empty = none
 }
 
 message StoreResponse {
@@ -40,22 +54,20 @@ message SearchRequest {
   string kind = 4;
   google.protobuf.Timestamp since = 5;  // absent = no lower bound
   google.protobuf.Timestamp until = 6;  // absent = no upper bound
-  int32 limit = 7;
+  int32 limit = 7;  // the most results; 0 = the server's own limit
   bool include_dead = 8;  // include superseded and expired
   int32 offset = 9;  // pagination: ranked rows to skip; ordering is stable (id tiebreak)
   // Display order. Empty = relevance ranking (the default).
   // One of: created_asc, created_desc, rating_asc, rating_desc,
   // reads_asc, reads_desc.
   string order = 10;
-  // Skip computing total (it comes back 0) — the exact count costs a
-  // second filter evaluation; callers that discard it should opt out.
+  // Leave total at 0. The exact count costs the server a second query.
   bool skip_total = 11;
 }
 
 message SearchResponse {
   repeated SearchResult results = 1;
-  // Total rows matching the filters regardless of limit/offset — powers
-  // exact pagination.
+  // How many memories match the filters, whatever limit and offset say.
   int64 total = 2;
 }
 
@@ -68,7 +80,7 @@ message SearchResult {
   google.protobuf.Timestamp created_at = 6;
   google.protobuf.Timestamp expires_at = 7;  // absent = never
   string snippet = 8;
-  double score = 9;
+  double score = 9;  // how well it matches; higher is better, within one answer
   int32 votes_up = 10;
   int32 votes_down = 11;
   int32 access_count = 12;
@@ -106,7 +118,7 @@ message RateResponse {}
 
 message RecallRequest {
   repeated string keywords = 1;  // any may match; more matches rank higher
-  int32 budget_chars = 2;
+  int32 budget_chars = 2;  // the most characters the answer may have; 0 = the server's own limit
   string text = 3;  // optional full-text query layered on the keyword results
 }
 

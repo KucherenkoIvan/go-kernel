@@ -1,9 +1,12 @@
-// The go-tinycore-template's placeholder contract. It lives in the kernel so
-// the template compiles out of the box; real projects define their own
-// contracts (here for shared ones, or locally) and rename everything
-// ChangeMe along with the feature.
 syntax = "proto3";
 
+// A placeholder for the contract of a new service: a thing with a name that
+// can be created, changed, deleted, read and listed. Copy it, and put the
+// name of your own thing in place of ChangeMe. No service should be built on
+// this package itself.
+//
+// Times are in UTC. How a missing id is reported is up to the service, by the
+// status of the call.
 package grpc.changeme.v1;
 
 import "google/protobuf/timestamp.proto";

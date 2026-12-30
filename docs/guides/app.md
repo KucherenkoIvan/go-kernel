@@ -14,7 +14,7 @@ type Adapter struct {
 }
 ```
 
-Both fields are optional:
+`Run` and `Close` are optional:
 
 ```go
 app.Adapter{Name: "postgres", Close: func(context.Context) error { db.Close(); return nil }} // resource: Close-only
@@ -86,7 +86,7 @@ Getting this wrong is silent until shutdown: an event publisher registered *afte
 
 ## Testing
 
-Adapters are plain functions, so lifecycle logic is unit-testable — see [`app/app_test.go`](../../app/app_test.go) for the patterns (error propagation, reverse close order, graceful cancel, the injected logger). Real signals are tested in [`app/signal_test.go`](../../app/signal_test.go): a second signal would kill the test binary, so the test re-executes itself as a subprocess and asserts on its exit status.
+Adapters are plain functions, so a test runs `app.RunWith` with adapters that record what happens to them, and cancels the context instead of sending a signal. To test a real signal, start the program as a process of its own: the second one kills it.
 
 ## Anti-patterns
 

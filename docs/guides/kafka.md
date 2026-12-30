@@ -19,7 +19,7 @@ message OrderPlacedEvent {
 }
 ```
 
-Generate (`cd contracts && buf generate`), then declare the contract — the pairing of topic and type that producers and consumers share:
+Generate (`make proto`), then declare the contract — the pairing of topic and type that producers and consumers share:
 
 ```go
 // contracts/kafkacontracts/example.go
@@ -155,7 +155,7 @@ The consumer check matters more than it looks: the poll loop deliberately **surv
 
 ## Testing
 
-Integration tests run against a real broker, self-provisioned via testcontainers: `make integration` (or `INTEGRATION=1 go test ./kafka/`); set `TEST_KAFKA_BROKERS` to use your own instead. Code that *publishes* is usually tested with a fake `Producer`-port implementation; the broker round-trip is the kernel's job to verify, not every feature's.
+Code that *publishes* is tested with a fake of the feature's own producer port, and a handler is a function that a test calls with a message. The round trip through a broker is tested here, in the package, and a feature doesn't need to repeat it.
 
 ## Anti-patterns
 

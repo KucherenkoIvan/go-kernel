@@ -20,10 +20,13 @@ test: ## unit tests (integration tests self-skip)
 	go test ./...
 	cd archcheck && go test ./...
 
+# internal/docpages checks that the page of each package can be read alone.
+#
 # archcheck is a module of its own, which ./... doesn't enter. It is held to its
 # own rules.
-lint: ## gofmt check + go vet + golangci-lint + archcheck on itself + govulncheck
+lint: ## gofmt check + the packages' pages + go vet + golangci-lint + archcheck on itself + govulncheck
 	@fmtout=$$(gofmt -l .); if [ -n "$$fmtout" ]; then echo "gofmt needed:"; echo "$$fmtout"; exit 1; fi
+	go test ./internal/docpages
 	go vet ./...
 	$(GOBIN)/golangci-lint run ./...
 	cd archcheck && go vet ./... && $(GOBIN)/golangci-lint run ./... && go run ./cmd/archcheck
@@ -39,8 +42,12 @@ vulncheck: $(GOVULNCHECK_STAMP) ## govulncheck: fail on a known vulnerability in
 	@$(TOOLS)/govulncheck ./...
 	@cd archcheck && $(TOOLS)/govulncheck ./...
 
+# protoc-gen-go leaves an empty line between a .proto's comment on its package
+# and the package clause, so that Go doesn't take it for the package's
+# documentation. The last step removes the line.
 proto: ## lint + regenerate contracts (buf)
 	cd contracts && $(GOBIN)/buf lint && PATH="$(GOBIN):$$PATH" $(GOBIN)/buf generate
+	find contracts/gen -name '*.pb.go' ! -name '*_grpc.pb.go' -exec perl -0pi -e 's|(\n// source: \S+\n\n(?://[^\n]*\n)+)\n(package )|$$1$$2|' {} +
 
 tools: ## install dev tools into GOPATH/bin (buf, protoc plugins, golangci-lint); govulncheck is pinned per checkout
 	go install github.com/bufbuild/buf/cmd/buf@latest

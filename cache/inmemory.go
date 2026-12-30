@@ -30,6 +30,8 @@ func (e memEntry) expired(now time.Time) bool {
 
 var _ Store = (*InMemory)(nil)
 
+// NewInMemory makes an empty store and starts the goroutine that drops expired
+// entries every 30 seconds. Close stops it.
 func NewInMemory() *InMemory {
 	s := &InMemory{
 		items: map[string]memEntry{},

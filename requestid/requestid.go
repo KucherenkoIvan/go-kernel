@@ -1,6 +1,17 @@
-// Package requestid carries a request id through context, shared by all
-// transports (grpckit, httpapi) so an id set at any edge survives every hop:
-// HTTP in → use-case → gRPC out.
+// Package requestid carries an id of a request through a context, so that the
+// log lines and the further calls that belong to one request can be found by it.
+//
+// The packages httpapi, grpckit, events, kafka and outbox of this module use it: an id
+// that arrives with an HTTP request goes on with the gRPC calls and the messages
+// that the request causes. With them, [From] is all that a service needs, for its
+// own log lines. A transport of your own takes an id in with [WithIncoming] and
+// passes it on under the name [Header].
+//
+// An id is for finding things. It proves nothing about who sent the request, and
+// a client may send the same one twice.
+//
+// The functions keep no state, return no errors, and may be called from several
+// goroutines. The module is at v0: a minor version may change this API.
 package requestid
 
 import (

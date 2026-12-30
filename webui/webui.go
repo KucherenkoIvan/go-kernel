@@ -1,19 +1,32 @@
-// Package webui is the HTML presentation kit for Gin — server-rendered
-// pages and htmx fragments over embedded templates, with error pages that
-// coexist with httpapi's JSON contract (HTML routes render pages, /api keeps
-// JSON; both flow through httpapi.Fail).
+// Package webui renders HTML on the server for a site on the web framework Gin,
+// with or without htmx, the library that lets a page replace a part of itself
+// with HTML from the server.
 //
-// Template convention:
+// Templates are html/template files in three folders of one file system, usually
+// an embed.FS:
 //
-//	layouts/base.html   # the shell: defines "base", renders {{block "content" .}}
-//	partials/*.html     # shared fragments (also served standalone to htmx)
-//	pages/*.html        # one page per file; defines "content" (+ optional blocks)
+//	layouts/base.html   the frame of every page: defines "base" and has {{block "content" .}}
+//	partials/*.html     parts that pages share, or that go to htmx on their own
+//	pages/*.html        one page each; defines "content"
 //
-// One embed.FS holds all three in a small app. With features, the shell
-// (layout, error page, shared partials) is one renderer and each feature
-// extends it with the pages and partials in its own folder (Extend).
+// [Renderer.Render] writes a page inside the layout, and
+// [Renderer.RenderFragment] one part. In a larger application every feature has
+// its own pages in its own folder, on top of a common frame ([Renderer.Extend]).
+// [Assets] serves the style sheets and scripts. [ErrorPages] turns errors into
+// pages, for a router made by package httpapi, whose JSON answers stay as they
+// are for other routes.
 //
-// Presentation is an adapter: templates render read-models, never aggregates.
+// The package has no client code: bring your own htmx file, version 2. A page
+// that keeps much state in the browser needs another tool.
+//
+// Make everything before the server starts: [NewRenderer] and [NewAssets] return
+// an error for a template that can't be parsed, a name that is defined twice or
+// a file that can't be read. After that a [Renderer] and Assets may be used from
+// several goroutines. Their zero values don't work. An error while a page is
+// rendered goes to httpapi.Fail, and nothing of the page is sent: the router has to
+// be one of httpapi.NewRouter or have [ErrorPages], or the answer is an empty 200.
+//
+// The module is at v0: a minor version may change this API.
 package webui
 
 import (

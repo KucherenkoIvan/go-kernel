@@ -1,16 +1,27 @@
-// Package events provides in-process delivery of domain events to policies
-// and projectors within the same service.
+// Package events delivers events inside one process: one part of a service
+// publishes that something happened, and others react to it later, on another
+// goroutine.
 //
-// Delivery is commit-gated: Publish called inside a transaction buffers the
-// events on the transaction token (ddd.AfterCommit) and hands them to the
-// dispatch queue only after a successful commit. Rolled-back transactions
-// produce no events, and no handler ever observes uncommitted state.
+// An event published inside a database transaction is delivered only after the
+// transaction commits. After a rollback nothing is delivered, and no handler
+// sees data that isn't committed yet. The transaction is a token of package ddd
+// ([ddd.Transaction]), which the clients of packages postgres and sqlite make.
 //
-// Semantics are at-most-once and in-memory: events die with the process.
-// That is correct for same-service reactions; cross-service (or durable)
-// delivery is the transactional-outbox's job, behind the same producer port
-// shape — swapping a feature from the channel publisher to the outbox is a
-// composition root change only.
+// Delivery is in memory and at most once: an event that is waiting when the
+// process dies is lost, and one whose handler fails is only logged, unless
+// [WithDeadLetter] says more. That suits a reaction inside the service, such as
+// updating a statistic. For an event that must arrive, or that another service
+// needs, use package outbox.
+//
+// Make a publisher with [NewChannelPublisher], then call [ChannelPublisher.Subscribe]
+// for every handler, then start [ChannelPublisher.Run] in a goroutine. After that
+// [ChannelPublisher.Publish] may be called from several goroutines. The handlers
+// run one after another, so a slow one holds up the rest; only when the queue is
+// full do they also run on the goroutine that publishes ([WithBuffer]). At the end cancel Run's
+// context, wait until it returns, and call [ChannelPublisher.Close], which
+// delivers what is left.
+//
+// The module is at v0: a minor version may change this API.
 package events
 
 import (
@@ -25,9 +36,8 @@ import (
 	"github.com/KucherenkoIvan/go-kernel/requestid"
 )
 
-// Producer is the generic shape of an event producer port. Feature ports
-// (e.g. CouponEventProducer) follow it with their concrete event types;
-// ChannelPublisher implements it for ddd.DomainEvent.
+// Producer publishes events. Code that depends on it instead of on
+// [ChannelPublisher] can get another way of delivery, or a fake in a test.
 type Producer interface {
 	Publish(ctx context.Context, tx ddd.Transaction, events ...ddd.DomainEvent) error
 }
@@ -131,6 +141,7 @@ func WithDeadLetter(maxAttempts int, onDead func(ctx context.Context, dead DeadL
 	}
 }
 
+// NewChannelPublisher makes a publisher. It delivers nothing until Run.
 func NewChannelPublisher(opts ...Option) *ChannelPublisher {
 	p := &ChannelPublisher{
 		logger:      slog.Default(),
@@ -143,7 +154,7 @@ func NewChannelPublisher(opts ...Option) *ChannelPublisher {
 	return p
 }
 
-// Subscribe registers a handler. Call during composition (before Run) —
+// Subscribe registers a handler. Call it before Run:
 // subscriptions are not synchronized against a running publisher.
 func (p *ChannelPublisher) Subscribe(h Handler) {
 	p.handlers = append(p.handlers, h)

@@ -1,10 +1,14 @@
-// Package kafkacontracts declares the Kafka event contracts — the pairing
-// of topic names with their protobuf message types. Producers and consumers
-// in all services import these values, so topic and schema can never drift
-// apart.
+// Package kafkacontracts shows how to declare Kafka topics for several services
+// in one place: a variable for each event, which pairs the topic's name with the
+// protocol buffer type of its messages.
 //
-// One var per event, grouped by domain. The message types come from
-// contracts/proto/events/ (buf-generated).
+// A service that sends the event and one that receives it import the same
+// variable, so they can't disagree on the name or the type. [ExampleOrderPlaced]
+// is an example, with a made-up event. Copy the pattern into a package of your
+// own; there is nothing here for a real service to import.
+//
+// The variables are only read, so any goroutine may use them. The module is at
+// v0: a minor version may change this package.
 package kafkacontracts
 
 import (

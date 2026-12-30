@@ -5,7 +5,7 @@ Synchronous communication between services. Contract-first: protos live in [`con
 ## Contracts workflow
 
 1. Add/edit a proto under `contracts/proto/grpc/<domain>/v1/` (Kafka event schemas go to `proto/events/` — see [kafka.md](./kafka.md)).
-2. `buf lint && buf generate` (see [contracts/README.md](../../contracts/README.md) for one-time tooling setup).
+2. `make proto` in the root of the module (see [contracts/README.md](../../contracts/README.md) for one-time tooling setup).
 3. Commit `proto/` and `gen/` together.
 
 Consumers never run codegen — they import the generated package:
@@ -320,7 +320,7 @@ Every handler runs with a request id in context (`grpckit.RequestID(ctx)`) — t
 
 ## Testing
 
-In-process round-trip over `bufconn`, no network — see [`grpckit/grpckit_test.go`](../../grpckit/grpckit_test.go) for the full pattern, and [`grpckit/stream_test.go`](../../grpckit/stream_test.go) for server-streaming and bidi RPCs, including a long-lived stream across `Serve`'s shutdown:
+In-process round-trip over `bufconn`, no network. [`grpckittest`](../../grpckit/grpckittest/) does it in one call, `grpckittest.Serve(t, srv)`. By hand:
 
 ```go
 lis := bufconn.Listen(1 << 20)
@@ -334,7 +334,7 @@ conn, _ := grpckit.Connect("passthrough:///bufnet",
 	}))
 ```
 
-## Limitations (deliberate, for now)
+## Limitations
 
 - Plaintext by default — services are assumed to talk inside a private network. TLS is an option on both ends, with no kernel helper: `grpckit.WithGRPCOptions(grpc.Creds(creds))` on the server, `grpckit.Connect(target, grpc.WithTransportCredentials(creds))` on the client (a later option overrides `Connect`'s plaintext default).
 
@@ -345,7 +345,7 @@ conn, _ := grpckit.Connect("passthrough:///bufnet",
 | Business logic in the gRPC controller | Controllers map types and call use-cases |
 | Mapping domain errors to statuses by hand in handlers | Return the domain error; the interceptor encodes it |
 | Returning raw internal errors to clients | Automatic — anything non-domain is masked as `Internal` |
-| Editing `contracts/gen/` by hand | Edit the proto, run `buf generate` |
+| Editing `contracts/gen/` by hand | Edit the proto, run `make proto` |
 | `srv.Serve(lis)` + hand-written shutdown for a non-TCP listener | `grpckit.Serve(ctx, srv, lis)` — the same shutdown as `Run` |
 | `os.Chmod` on a Unix socket after `net.Listen` | Restrict the parent directory before listening |
 | Socket directly in `/run` or `/tmp`, or chmod of a directory you didn't create | A directory of the app's own: create it 0750, or verify owner and mode of an existing one |

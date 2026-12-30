@@ -14,12 +14,10 @@ import (
 const migrateLockWait = time.Minute
 
 // Migrate applies all *.sql files from fsys in lexicographic order, once
-// each, recording applied versions in schema_migrations — the postgres
-// runner's twin. Each file runs in its own write transaction, and the
-// transaction checks the version again before running the script, so
-// processes that start at the same time apply each file once: the write
-// lock does the job of the postgres runner's advisory lock. Up-only by
-// design.
+// each, recording applied versions in the table schema_migrations. Each
+// file runs in its own write transaction, which checks the version again
+// first, so processes that start at the same time apply each file once.
+// There is no way back down.
 //
 //	//go:embed migrations/*.sql
 //	var migrationsFS embed.FS

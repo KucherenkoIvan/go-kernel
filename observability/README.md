@@ -1,6 +1,6 @@
 # observability
 
-How services are observed. Logging today; metrics and tracing will land in this same package, so imports never churn.
+The logger of a service. The package has no metrics and no tracing.
 
 - `NewLogger(service)` — slog logger on stdout configured from the environment (`LOG_LEVEL`: debug/info/warn/error, `LOG_FORMAT`: json/text), with a `service` attribute on every line
 - `NewLoggerWith(service, Options{Writer, Level, Format})` — the same with the destination, level and format chosen by the caller; a zero field keeps the env-driven default, an unknown `Format` is an error
