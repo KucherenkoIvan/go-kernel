@@ -1,0 +1,54 @@
+name: Something doesn't work
+description: A bug, or a page of the docs that is wrong
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public, and stays in copies even if you delete it. **Never paste:**
+
+        - passwords, tokens, keys and connection strings
+        - real addresses and names: hosts, people, companies
+        - a log that you haven't read from beginning to end
+
+        Put examples in their place, such as `192.0.2.1` and `example.net`.
+        A security hole goes to the Security tab, "Report a vulnerability", not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How can somebody else see it?
+      description: The steps from the beginning.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "The version in `go.mod`."
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: "The Go version and the operating system."
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: "The error, the log or a failing test. Only the lines that matter, read before you paste them."
+      render: text
+  - type: checkboxes
+    id: read
+    attributes:
+      label: Before you send it
+      options:
+        - label: I have read everything I pasted, and it has no keys, passwords or real addresses.
+          required: true
